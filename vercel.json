@@ -2,11 +2,19 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "prisma generate && next build",
   "framework": "nextjs",
-  "regions": ["sin1"],
+  "regions": [
+    "sin1"
+  ],
   "functions": {
-    "src/app/api/**/*.ts": { "maxDuration": 60 }
+    "src/app/api/**/*.ts": {
+      "maxDuration": 60
+    }
   },
   "crons": [
-    { "path": "/api/cron/worker", "schedule": "*/1 * * * *" }
-  ]
+    {
+      "path": "/api/cron/worker",
+      "schedule": "0 3 * * *"
+    }
+  ],
+  "_comment_crons": "Hobby plan allows daily crons only. On Pro use */1 * * * * so the outbound queue drains every minute. On a VPS this cron is unnecessary - run `npm run worker` instead."
 }

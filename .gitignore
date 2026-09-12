@@ -11,3 +11,4 @@ dist
 coverage
 tsconfig.tsbuildinfo
 /data
+.vercel
