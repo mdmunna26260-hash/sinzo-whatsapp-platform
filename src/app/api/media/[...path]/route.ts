@@ -18,7 +18,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ path: string[]
   const file = path.join(mediaDir(), parts[0], parts[1]);
   if (!file.startsWith(mediaDir()) || !fs.existsSync(file)) return new NextResponse('Not found', { status: 404 });
   const ext = path.extname(file).toLowerCase();
-  return new NextResponse(fs.readFileSync(file), {
+  // Buffer -> Uint8Array keeps this a valid BodyInit across Node type versions.
+  return new NextResponse(new Uint8Array(fs.readFileSync(file)), {
     headers: { 'Content-Type': MIME[ext] ?? 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable' },
   });
 }
