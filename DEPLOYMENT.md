@@ -371,9 +371,15 @@ both pointed at the same PostgreSQL database.
 
 ### Required setup
 
-1. **Database.** Vercel Postgres is discontinued. Create a Postgres elsewhere
-   (Neon, Supabase, Railway, or your own server) and set `DATABASE_URL` in
-   Project → Settings → Environment Variables. Serverless needs pooling:
+1. **Database — CONFIGURED.** Neon project `sinzo` (`aws-ap-southeast-1`,
+   PostgreSQL 18), database **`sinzo_wa`**.
+
+   > The same Neon project also holds `neondb`, which is the **live SINZO
+   > storefront database** (orders, customers, tracking events). The WhatsApp
+   > platform deliberately uses a **separate database** on the same endpoint so
+   > the two schemas never collide. Never point `prisma db push` at `neondb`.
+
+   Serverless needs pooling (already applied):
 
    ```
    postgresql://USER:PASS@HOST/DB?sslmode=require&pgbouncer=true&connection_limit=1
