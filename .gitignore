@@ -12,3 +12,4 @@ coverage
 tsconfig.tsbuildinfo
 /data
 .vercel
+.env*

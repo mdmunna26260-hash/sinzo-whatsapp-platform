@@ -15,6 +15,5 @@
       "path": "/api/cron/worker",
       "schedule": "0 3 * * *"
     }
-  ],
-  "_comment_crons": "Hobby plan allows daily crons only. On Pro use */1 * * * * so the outbound queue drains every minute. On a VPS this cron is unnecessary - run `npm run worker` instead."
+  ]
 }
