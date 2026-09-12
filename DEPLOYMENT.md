@@ -343,3 +343,59 @@ the worker after 120 seconds, and idempotency keys prevent double sends.
 | `/health` returns 503 | Database unreachable, or WhatsApp disconnected; the JSON names the failing check. |
 | Products missing | `npm run sync:products`; check `SyncRun` rows and `SINZO_API_URL` if configured. |
 | `Too many requests` on login | 8 attempts / 5 minutes per IP. Wait, or check that Nginx forwards the real IP. |
+
+---
+
+## 12. Vercel deployment (dashboard-only)
+
+The project is deployed at **https://sinzo-whatsapp-platform.vercel.app**
+from `mdmunna26260-hash/sinzo-whatsapp-platform` (auto-deploys on push to `main`).
+
+### What works on Vercel
+Dashboard UI, all REST APIs, authentication, product catalog and sync, CRM,
+contact import, campaign creation and analytics, and the Meta Cloud API webhook.
+
+### What does NOT work on Vercel
+
+| Feature | Why |
+|---|---|
+| **Baileys QR device linking** | Serverless functions are short-lived and cannot hold the persistent WebSocket a linked device requires. The socket dies when the function returns. |
+| **Continuous outbound worker** | There is no long-running process. `/api/cron/worker` drains the queue on a schedule instead — **daily** on Hobby, up to every minute on Pro. |
+| **Local media storage** | `MEDIA_DIR` points at `/tmp`, which is ephemeral and per-instance. Inbound customer media will not persist; use object storage (S3/R2/Blob) for production. |
+| **In-process SSE liveness** | Live dashboard updates degrade to polling across instances. |
+
+**Consequence:** to actually send and receive WhatsApp messages via QR linking,
+run the VPS deployment in sections 2–11. A practical hybrid is Vercel for the
+dashboard plus a small VPS running `npm run worker` and the WhatsApp connection,
+both pointed at the same PostgreSQL database.
+
+### Required setup
+
+1. **Database.** Vercel Postgres is discontinued. Create a Postgres elsewhere
+   (Neon, Supabase, Railway, or your own server) and set `DATABASE_URL` in
+   Project → Settings → Environment Variables. Serverless needs pooling:
+
+   ```
+   postgresql://USER:PASS@HOST/DB?sslmode=require&pgbouncer=true&connection_limit=1
+   ```
+
+2. **Migrate and seed** (from a machine with the URL exported):
+
+   ```bash
+   DATABASE_URL="…" npm run db:push
+   DATABASE_URL="…" npm run seed:admin -- --email you@sinzo.com --password '…'
+   DATABASE_URL="…" npm run sync:products
+   ```
+
+3. **Redeploy** so functions pick up the new environment variables.
+
+### Environment variables already configured
+
+`AUTH_SECRET` and `ENCRYPTION_KEY` were generated fresh for production (they are
+**not** the development values). Also set: `SINZO_SITE_URL`, `SINZO_API_URL`,
+`SINZO_API_KEY`, `AI_PROVIDER`, `AI_API_KEY`, `LOG_LEVEL`, `WA_SESSION_DIR`,
+`MEDIA_DIR`, `INLINE_WORKER=false`, `CRON_SECRET`.
+
+> `ENCRYPTION_KEY` differs between the VPS and Vercel deployments. A WhatsApp
+> session linked under one key cannot be decrypted by the other — keep one
+> canonical key per environment and back it up.
