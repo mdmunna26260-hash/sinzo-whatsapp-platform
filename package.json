@@ -1,0 +1,46 @@
+{
+  "name": "sinzo-whatsapp-platform",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.10"
+  },
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0",
+    "build": "prisma generate && next build",
+    "start": "next start -H 0.0.0.0",
+    "worker": "node --import tsx --enable-source-maps ./scripts/worker.mjs",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate deploy",
+    "db:generate": "prisma generate",
+    "seed:admin": "node --import tsx ./scripts/create-admin.mjs",
+    "sync:products": "node --import tsx ./scripts/sync-products.mjs",
+    "test": "vitest run",
+    "lint": "next lint",
+    "seed:demo": "node --import tsx ./scripts/seed-demo.mjs"
+  },
+  "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@prisma/client": "^6.3.1",
+    "@whiskeysockets/baileys": "^6.7.18",
+    "dotenv": "^16.4.7",
+    "jose": "^5.9.6",
+    "next": "^15.1.6",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "xlsx": "^0.18.5",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.7",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.0.7",
+    "@types/react-dom": "^19.0.3",
+    "prisma": "^6.3.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}

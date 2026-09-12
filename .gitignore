@@ -1,0 +1,13 @@
+node_modules
+.next
+out
+build
+dist
+.env
+.env.local
+*.log
+/data/wa-sessions
+/data/media
+coverage
+tsconfig.tsbuildinfo
+/data

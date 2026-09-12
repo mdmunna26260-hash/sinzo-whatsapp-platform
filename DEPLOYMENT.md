@@ -1,0 +1,345 @@
+# Deployment Guide — SINZO WhatsApp Commerce & Marketing Platform
+
+Target: a single small VPS (2 vCPU / 4 GB RAM / 40 GB SSD is comfortable; 1 vCPU / 2 GB works).
+Stack: Node 20+, PostgreSQL 14+, Nginx, systemd. No Docker required, no Redis required.
+
+---
+
+## 1. Architecture
+
+```
+                    ┌───────────────────────────────────────────┐
+ WhatsApp  ────────▶│  Transport adapter (Baileys │ Cloud API)  │
+ (device or Cloud)  └───────────────────┬───────────────────────┘
+                                        │  AdapterEvent (message / status / qr)
+                                        ▼
+                            ┌───────────────────────┐
+                            │  Message parser       │
+                            │  Intent detection     │  bn / banglish / en
+                            └───────────┬───────────┘
+                                        ▼
+              ┌──────────────────────── Business logic ───────────────────────┐
+              │ Customer service · Conversation service · Product service     │
+              │ Size recommendation · Order service · Opt-out service         │
+              └───────────────────────────┬───────────────────────────────────┘
+                                          ▼
+                            ┌─────────────────────────┐
+                            │  Response generator     │
+                            └────────────┬────────────┘
+                                         ▼
+                            ┌─────────────────────────┐
+                            │  OutboundJob queue (DB) │  ◀── campaigns enqueue here too
+                            └────────────┬────────────┘
+                                         ▼
+                            ┌─────────────────────────┐
+                            │  Worker process         │  rate limit · retry · delivery state
+                            └────────────┬────────────┘
+                                         ▼
+                                  WhatsApp adapter
+```
+
+Two processes run in production:
+
+| Process | Command | Responsibility |
+|---|---|---|
+| **web** | `npm start` | Dashboard + API. Holds the WhatsApp socket, enqueues jobs. Never sends in a request. |
+| **worker** | `npm run worker` | Drains `OutboundJob`, enforces rate limits, runs due campaigns, refreshes analytics. |
+
+The transport is the only WhatsApp-aware layer. `src/lib/whatsapp/types.ts` defines
+`WhatsAppAdapter`; CRM, product, order, campaign and dashboard code never import Baileys
+or the Cloud API directly. Swapping providers means adding one file.
+
+---
+
+## 2. Server preparation
+
+```bash
+# Node 20 LTS
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+sudo apt-get install -y nodejs postgresql postgresql-contrib nginx git
+
+# Database
+sudo -u postgres psql <<'SQL'
+CREATE USER sinzo WITH PASSWORD 'use-a-strong-password';
+CREATE DATABASE sinzo_wa OWNER sinzo;
+SQL
+
+# Application user + directory
+sudo useradd -m -s /bin/bash sinzo
+sudo mkdir -p /var/www/sinzo-wa && sudo chown sinzo:sinzo /var/www/sinzo-wa
+```
+
+## 3. Install the application
+
+```bash
+sudo -u sinzo -i
+cd /var/www/sinzo-wa
+git clone <your-repo> .        # or rsync the project directory
+
+cp .env.example .env
+openssl rand -base64 48        # -> AUTH_SECRET
+openssl rand -base64 48        # -> ENCRYPTION_KEY
+nano .env                      # set DATABASE_URL, APP_URL, both secrets
+
+npm ci
+npm run db:push                # or: npx prisma migrate deploy
+npm run build
+npm run seed:admin -- --email owner@sinzo.com --password 'strong password'
+npm run sync:products          # pulls the live SINZO catalog
+```
+
+> `ENCRYPTION_KEY` encrypts the WhatsApp session and Cloud API tokens at rest.
+> Changing it invalidates the linked device — you would need to scan the QR again.
+
+## 4. systemd services
+
+`/etc/systemd/system/sinzo-web.service`
+
+```ini
+[Unit]
+Description=SINZO WhatsApp Platform (web)
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=sinzo
+WorkingDirectory=/var/www/sinzo-wa
+Environment=NODE_ENV=production
+Environment=PORT=3000
+ExecStart=/usr/bin/npm start
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/sinzo/web.log
+StandardError=append:/var/log/sinzo/web.log
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/www/sinzo-wa/data /var/www/sinzo-wa/.next /var/log/sinzo
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/systemd/system/sinzo-worker.service`
+
+```ini
+[Unit]
+Description=SINZO WhatsApp Platform (outbound worker)
+After=network.target postgresql.service sinzo-web.service
+
+[Service]
+Type=simple
+User=sinzo
+WorkingDirectory=/var/www/sinzo-wa
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/npm run worker
+Restart=always
+RestartSec=10
+StandardOutput=append:/var/log/sinzo/worker.log
+StandardError=append:/var/log/sinzo/worker.log
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo mkdir -p /var/log/sinzo && sudo chown sinzo:sinzo /var/log/sinzo
+sudo systemctl daemon-reload
+sudo systemctl enable --now sinzo-web sinzo-worker
+sudo systemctl status sinzo-web sinzo-worker
+```
+
+> Run **exactly one** worker unless you are scaling deliberately. Job claiming uses
+> `FOR UPDATE SKIP LOCKED`, so multiple workers are safe, but each one gets its own
+> share of the global rate limit.
+>
+> In production the web process does **not** start an inline worker — it expects the
+> `sinzo-worker` service. In development both run in one process. Override with
+> `INLINE_WORKER=true|false` if you want a single-process deployment on a tiny VPS
+> (acceptable, but a stuck send then blocks the dashboard's event loop briefly).
+
+## 5. Nginx + TLS
+
+```nginx
+server {
+    listen 80;
+    server_name wa.yourdomain.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name wa.yourdomain.com;
+
+    ssl_certificate     /etc/letsencrypt/live/wa.yourdomain.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/wa.yourdomain.com/privkey.pem;
+
+    client_max_body_size 25m;   # campaign media uploads
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+
+    # Server-Sent Events for live dashboard updates
+    location /api/events {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection '';
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+```bash
+sudo certbot --nginx -d wa.yourdomain.com
+```
+
+`X-Forwarded-For` matters: login throttling and audit logs use the client IP.
+
+## 6. Connecting WhatsApp
+
+### Option A — QR device linking (default, no Meta account needed)
+1. Sign in to the dashboard → **WhatsApp**.
+2. Click **Connect with QR**, scan from WhatsApp → Linked devices.
+3. Status turns **CONNECTED**. The encrypted session is stored in `WhatsAppSession`
+   and restored automatically on restart, with exponential-backoff reconnection.
+
+### Option B — Meta WhatsApp Cloud API (official)
+1. **WhatsApp → Use official API**, enter Phone Number ID, WABA ID, access token and a
+   verify token you invent.
+2. In Meta → WhatsApp → Configuration, set:
+   - Callback URL: `https://wa.yourdomain.com/api/whatsapp/webhook`
+   - Verify token: the value you entered
+   - Subscribe to `messages` and `message_status`.
+3. Marketing sends on the Cloud API must use **pre-approved templates**. Create the
+   template in Meta, then reference it from Templates in the dashboard.
+
+Both providers implement the same adapter, so conversations, campaigns and analytics
+behave identically.
+
+## 7. Product data source
+
+By default the platform reads the live SINZO storefront (`SINZO_SITE_URL`) to build the
+catalog, cached in Postgres and refreshed every 6 hours (or on demand from **Products →
+Sync from website**).
+
+When your internal API is ready, set `SINZO_API_URL` and `SINZO_API_KEY`. The sync layer
+prefers it automatically. Expected shape (`GET {SINZO_API_URL}/products`, bearer auth):
+
+```jsonc
+[{
+  "externalId": "sku-123",
+  "slug": "full-white-baggy",
+  "name": "FULL WHITE BAGGY",
+  "description": "…",
+  "sku": "SZ-FWB",
+  "category": "STRIGHT FIT",
+  "categorySlug": "stright-fit",
+  "price": 900,
+  "comparePrice": 1300,
+  "stock": 47,
+  "url": "https://sinzooffcial.com/products/full-white-baggy",
+  "images":   [{ "url": "https://…", "alt": "", "color": "white" }],
+  "variants": [{ "externalId": "v1", "size": "30", "color": "white", "stock": 9, "price": 900, "imageUrl": null }],
+  "sizeChart": { "imageUrl": "https://…", "chartUrl": null, "html": null, "guideText": null }
+}]
+```
+
+Only the source file changes — `src/lib/products/source.ts` — nothing else.
+
+## 8. Health, monitoring, backup
+
+```bash
+curl -s https://wa.yourdomain.com/health | jq
+```
+
+```jsonc
+{
+  "status": "ok",                      // ok | degraded | unhealthy (503)
+  "checks": { "application": "ok", "database": "ok",
+              "whatsapp": "CONNECTED", "worker": "running" },
+  "queue":  { "pending": 0, "processing": 0, "failed": 0 },
+  "lastSync": "2026-09-12T10:00:00.000Z",
+  "responseTimeMs": 12
+}
+```
+
+Point UptimeRobot / Better Stack at `/health` and alert on non-200.
+
+Nightly backup (`/etc/cron.daily/sinzo-backup`):
+
+```bash
+#!/bin/bash
+set -e
+DEST=/var/backups/sinzo
+mkdir -p "$DEST"
+sudo -u postgres pg_dump sinzo_wa | gzip > "$DEST/db-$(date +%F).sql.gz"
+tar czf "$DEST/media-$(date +%F).tar.gz" -C /var/www/sinzo-wa data
+find "$DEST" -mtime +14 -delete
+```
+
+Back up `.env` separately and offline — without `ENCRYPTION_KEY` the database backup
+cannot decrypt the WhatsApp session.
+
+Logs are structured JSON (pino). `journalctl -u sinzo-web -f` or tail the log files;
+application errors are additionally persisted to the `ErrorLog` table and surfaced in
+the dashboard.
+
+## 9. Updating
+
+```bash
+sudo -u sinzo -i
+cd /var/www/sinzo-wa
+git pull
+npm ci
+npm run db:push
+npm run build
+exit
+sudo systemctl restart sinzo-web sinzo-worker
+```
+
+Restarting is safe mid-campaign: in-flight jobs stay `PROCESSING` and are reclaimed by
+the worker after 120 seconds, and idempotency keys prevent double sends.
+
+## 10. Operational safety
+
+- **Rate limits.** Global cap in Settings (`maxOutboundPerMinute`, default 15/min) applies
+  to bot replies and campaigns together. Per-campaign throttle applies on top. Start low
+  on a new number and increase gradually.
+- **Opt-out.** `STOP`, `UNSUBSCRIBE`, `বন্ধ করুন` and variants immediately set `optedOut`,
+  write an `OptOut` row, tag the customer and confirm to them. Opted-out contacts are
+  excluded from marketing by default and cannot be re-included without explicitly
+  unchecking the exclusion, which is logged in the audit trail.
+- **Marketing vs transactional.** Order updates and customer-initiated answers are
+  `SERVICE`/`TRANSACTIONAL` and bypass marketing frequency caps. Promotional sends are
+  `MARKETING` and always honour opt-outs and the minimum gap.
+- **Consent.** Only message people who gave you their number for this purpose. Imported
+  lists must have a lawful basis. Do not use this software to bypass WhatsApp limits,
+  rotate numbers to evade bans, or send unsolicited bulk messages — that violates the
+  WhatsApp Business Messaging Policy and will get the number banned.
+- **Never disable the safety check.** It shows the exact recipient count, exclusions and
+  warnings before a single message leaves.
+
+## 11. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| QR never appears | Check `WA_SESSION_DIR` is writable; look for `whatsapp` errors in the web log. |
+| Disconnected after restart | `ENCRYPTION_KEY` changed → re-link the device. |
+| Campaign stuck at QUEUED | Worker not running: `systemctl status sinzo-worker`. |
+| Messages sending slowly | Expected — global rate limit + per-campaign throttle. Raise in Settings. |
+| `/health` returns 503 | Database unreachable, or WhatsApp disconnected; the JSON names the failing check. |
+| Products missing | `npm run sync:products`; check `SyncRun` rows and `SINZO_API_URL` if configured. |
+| `Too many requests` on login | 8 attempts / 5 minutes per IP. Wait, or check that Nginx forwards the real IP. |
