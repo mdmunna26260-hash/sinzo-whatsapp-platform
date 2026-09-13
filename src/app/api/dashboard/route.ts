@@ -38,6 +38,13 @@ export const GET = handler(async () => {
 
   const lastSync = await prisma.syncRun.findFirst({ orderBy: { startedAt: 'desc' } });
 
+  const [websiteCustomers, previousCustomers, campaignOrders, campaignRevenueAgg] = await Promise.all([
+    prisma.customer.count({ where: { sourceSystem: { in: ['website', 'both'] } } }),
+    prisma.customer.count({ where: { totalOrders: { gte: 1 } } }),
+    prisma.campaignOrder.count(),
+    prisma.campaignOrder.aggregate({ _sum: { revenue: true } }),
+  ]);
+
   return ok({
     whatsapp,
     bot: { enabled: settings.botEnabled, autoReply: settings.autoReplyEnabled, aiEnabled: settings.aiEnabled },
@@ -46,6 +53,9 @@ export const GET = handler(async () => {
       newCustomersToday, totalCustomers, messagesToday, ordersToday,
       revenueToday: Number(revenueToday._sum.total ?? 0),
       optedOut, products, campaignsActive,
+      // Website-connected marketing figures (spec §26).
+      websiteCustomers, previousCustomers, campaignOrders,
+      campaignRevenue: Number(campaignRevenueAgg._sum.revenue ?? 0),
     },
     queue,
     lastSync,

@@ -1,7 +1,7 @@
 'use client';
 import { use, useState } from 'react';
 import Link from 'next/link';
-import { api, Confirm, ErrorState, fullDate, Skeleton, STATUS_BADGE, timeAgo, useApi, useToast } from '@/components/ui';
+import { api, bdt, Confirm, ErrorState, fullDate, Skeleton, STATUS_BADGE, timeAgo, useApi, useToast } from '@/components/ui';
 
 interface Safety {
   audience: number; excludedOptedOut: number; excludedRecentlyMessaged: number; finalRecipients: number;
@@ -31,7 +31,7 @@ export default function CampaignDetail({ params }: { params: Promise<{ id: strin
   if (campaign.error || !campaign.data) return <div className="content"><ErrorState message={campaign.error ?? 'Not found'} onRetry={campaign.reload} /></div>;
 
   const c = campaign.data;
-  const a = c.analytics ?? { audience: 0, queued: 0, sent: 0, delivered: 0, read: 0, replied: 0, failed: 0, optedOut: 0 };
+  const a = c.analytics ?? { audience: 0, queued: 0, sent: 0, delivered: 0, read: 0, replied: 0, failed: 0, optedOut: 0, clicks: 0, orders: 0, revenue: 0 };
   const pct = (n: number) => (a.sent ? Math.round((n / a.sent) * 100) : 0);
   const progress = a.audience ? Math.round(((a.sent + a.failed) / a.audience) * 100) : 0;
 
@@ -102,6 +102,12 @@ export default function CampaignDetail({ params }: { params: Promise<{ id: strin
                   <SafetyStat label="Replied" value={a.replied} meta={`${pct(a.replied)}%`} accent="green" />
                   <SafetyStat label="Failed" value={a.failed} accent={a.failed ? 'red' : undefined} />
                   <SafetyStat label="Opted out" value={a.optedOut} />
+                  <SafetyStat label="Link clicks" value={a.clicks ?? 0} />
+                  <SafetyStat label="Orders" value={a.orders ?? 0} accent={(a.orders ?? 0) > 0 ? 'green' : undefined} />
+                  <SafetyStat label="Revenue" value={bdt(a.revenue ?? 0)} accent={Number(a.revenue ?? 0) > 0 ? 'green' : undefined} />
+                </div>
+                <div className="xs muted mt-1">
+                  Orders and revenue only count website orders that could be reliably traced to this campaign.
                 </div>
               </div>
             </div>
@@ -160,7 +166,7 @@ export default function CampaignDetail({ params }: { params: Promise<{ id: strin
   );
 }
 
-function SafetyStat({ label, value, meta, accent }: { label: string; value: number; meta?: string; accent?: string }) {
+function SafetyStat({ label, value, meta, accent }: { label: string; value: number | string; meta?: string; accent?: string }) {
   return (
     <div>
       <div className="stat-label">{label}</div>

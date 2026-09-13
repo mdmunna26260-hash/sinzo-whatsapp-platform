@@ -2,6 +2,7 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api, bdt, Skeleton, useApi, useToast } from '@/components/ui';
+import AudienceBuilder, { type RuleNode, type AudiencePreview } from '@/components/audience-builder';
 
 const STEPS = ['Details', 'Audience', 'Message', 'Schedule', 'Review'] as const;
 
@@ -17,7 +18,7 @@ const SEGMENTS = [
   { id: 'location', label: 'Location' },
 ];
 
-const VARIABLES = ['name', 'product_name', 'price', 'discount', 'product_url', 'size', 'color'];
+const VARIABLES = ['name', 'product_name', 'price', 'discount', 'product_url', 'size', 'color', 'last_order_product', 'last_order_date'];
 
 export default function NewCampaignPage() {
   return <Suspense fallback={<div className="content"><Skeleton lines={8} /></div>}><Wizard /></Suspense>;
@@ -40,6 +41,9 @@ function Wizard() {
     segment: 'all',
     tags: [] as string[],
     city: '',
+    // 'smart' = website-connected rule builder (default), 'simple' = legacy segment list.
+    audienceMode: 'smart' as 'smart' | 'simple',
+    trackLinks: true,
     excludeOptedOut: true,
     scheduleMode: 'now' as 'now' | 'later',
     date: '',
@@ -48,6 +52,9 @@ function Wizard() {
     minGapHours: 48,
     throttlePerMinute: 12,
   });
+
+  const [rules, setRules] = useState<RuleNode>({ op: 'AND', children: [{ field: 'ordered' }] });
+  const [audiencePreview, setAudiencePreview] = useState<AudiencePreview | null>(null);
 
   const products = useApi<{ items: { id: string; name: string; price: string; url: string; images: { url: string }[] }[] }>('/api/products?pageSize=100');
   const media = useApi<{ id: string; name: string; url: string; type: string }[]>('/api/media/library');
@@ -103,7 +110,10 @@ function Wizard() {
         body: JSON.stringify({
           name: form.name, type: form.type, bodyText: form.bodyText,
           productId: form.productId || null, mediaAssetId: form.mediaAssetId || null, linkUrl: form.linkUrl || null,
-          audienceFilter, excludeOptedOut: form.excludeOptedOut,
+          audienceFilter,
+          audienceRules: form.audienceMode === 'smart' ? rules : null,
+          trackLinks: form.trackLinks,
+          excludeOptedOut: form.excludeOptedOut,
           scheduledAt: scheduledAt ? scheduledAt.toISOString() : null,
           timezone: 'Asia/Dhaka', recurrence: form.recurrence,
           minGapHours: form.minGapHours, throttlePerMinute: form.throttlePerMinute,
@@ -168,19 +178,32 @@ function Wizard() {
 
             {step === 1 && (
               <>
+                <div className="row wrap mb-2" style={{ gap: 6 }}>
+                  <button type="button" className={`btn btn-sm ${form.audienceMode === 'smart' ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={() => setForm({ ...form, audienceMode: 'smart' })}>Smart audience (website data)</button>
+                  <button type="button" className={`btn btn-sm ${form.audienceMode === 'simple' ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={() => setForm({ ...form, audienceMode: 'simple' })}>Simple segment</button>
+                </div>
+
+                {form.audienceMode === 'smart' && (
+                  <AudienceBuilder rules={rules} onRulesChange={setRules} onPreview={setAudiencePreview} />
+                )}
+
+                {form.audienceMode === 'simple' && (
                 <div className="field mb-2">
                   <label className="label">Audience segment</label>
                   <select className="select" value={form.segment} onChange={(e) => setForm({ ...form, segment: e.target.value })}>
                     {SEGMENTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                   </select>
                 </div>
-                {form.segment === 'tag' && (
+                )}
+                {form.audienceMode === 'simple' && form.segment === 'tag' && (
                   <div className="field mb-2">
                     <label className="label">Tags (comma separated)</label>
                     <input className="input" placeholder="Interested, VIP" onChange={(e) => setForm({ ...form, tags: e.target.value.split(',').map((t) => t.trim()).filter(Boolean) })} />
                   </div>
                 )}
-                {form.segment === 'location' && (
+                {form.audienceMode === 'simple' && form.segment === 'location' && (
                   <div className="field mb-2">
                     <label className="label">City</label>
                     <input className="input" placeholder="Dhaka" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
@@ -199,7 +222,7 @@ function Wizard() {
                     Contacts who asked to stop receiving messages will be included. This is not recommended and may violate WhatsApp&apos;s Business Messaging Policy.
                   </div>
                 )}
-                {preview && (
+                {form.audienceMode === 'simple' && preview && (
                   <div className="mt-2 small">
                     <strong>{preview.audience.included}</strong> recipients match
                     {preview.audience.excluded > 0 && <span className="muted"> · {preview.audience.excluded} opted-out excluded</span>}
@@ -301,7 +324,9 @@ function Wizard() {
               <>
                 <Review label="Campaign" value={form.name} />
                 <Review label="Category" value={form.type} />
-                <Review label="Audience" value={`${SEGMENTS.find((s) => s.id === form.segment)?.label} — ${preview?.audience.included ?? 0} recipients`} />
+                <Review label="Audience" value={form.audienceMode === 'smart'
+                  ? `${audiencePreview?.description || 'Custom rules'} — ${audiencePreview?.eligible ?? 0} eligible recipients`
+                  : `${SEGMENTS.find((s) => s.id === form.segment)?.label} — ${preview?.audience.included ?? 0} recipients`} />
                 <Review label="Excluded (opted out)" value={String(preview?.audience.excluded ?? 0)} />
                 <Review label="Media" value={preview?.media ? `1 ${preview.media.type}` : 'None'} />
                 <Review label="Product" value={selectedProduct?.name.trim() ?? 'None'} />

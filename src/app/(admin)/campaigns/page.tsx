@@ -36,6 +36,14 @@ export default function CampaignsPage() {
         <Stat label="Reply rate" value={pct(agg.replied)} meta={`${agg.replied} replies · ${dash?.stats?.optedOut ?? 0} opted out`} />
       </div>
 
+      {/* Website-connected marketing figures (spec §26) */}
+      <div className="grid grid-4 mb-2">
+        <Stat label="Website customers" value={dash?.stats?.websiteCustomers ?? 0} meta="synced from sinzooffcial.com" />
+        <Stat label="Previous customers" value={dash?.stats?.previousCustomers ?? 0} meta="placed at least one order" />
+        <Stat label="Orders from campaigns" value={dash?.stats?.campaignOrders ?? 0} meta="reliably attributed only" />
+        <Stat label="Campaign revenue" value={`৳${Number(dash?.stats?.campaignRevenue ?? 0).toLocaleString('en-BD')}`} meta="attributed" />
+      </div>
+
       <div className="card">
         <div className="card-head">
           <div className="card-title">Campaigns</div>

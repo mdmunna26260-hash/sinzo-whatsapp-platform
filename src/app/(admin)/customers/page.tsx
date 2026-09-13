@@ -22,6 +22,21 @@ export default function CustomersPage() {
   const [includeOptedOut, setIncludeOptedOut] = useState(true);
   const [detail, setDetail] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  // Pull the latest customers/orders from the SINZO website (read-only source).
+  const syncWebsite = async () => {
+    setSyncing(true);
+    try {
+      const r = await api<{ customersCreated: number; customersUpdated: number; itemsUpserted: number }>(
+        '/api/commerce/sync', { method: 'POST' },
+      );
+      push({ kind: 'success', title: 'Website data synced', msg: `${r.customersCreated} new, ${r.customersUpdated} updated, ${r.itemsUpserted} purchases` });
+      reload();
+    } catch (e) {
+      push({ kind: 'error', title: 'Sync failed', msg: e instanceof Error ? e.message : '' });
+    } finally { setSyncing(false); }
+  };
 
   const url = `/api/customers?page=${page}&pageSize=25&segment=${segment}${q ? `&q=${encodeURIComponent(q)}` : ''}${includeOptedOut ? '&includeOptedOut=1' : ''}`;
   const { data, loading, error, reload } = useApi<{ items: Customer[]; pages: number; total: number }>(url, { deps: [page, q, segment, includeOptedOut] });
@@ -43,6 +58,9 @@ export default function CustomersPage() {
               <input type="checkbox" checked={includeOptedOut} onChange={(e) => setIncludeOptedOut(e.target.checked)} />
               Show opted-out
             </label>
+            <button className="btn" onClick={syncWebsite} disabled={syncing} title="Pull customers and orders from sinzooffcial.com">
+              {syncing && <span className="spinner" />}Sync website
+            </button>
             <Link className="btn" href="/contacts">Import CSV</Link>
             <button className="btn btn-primary" onClick={() => setAdding(true)}>Add contact</button>
           </div>

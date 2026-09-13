@@ -405,3 +405,51 @@ both pointed at the same PostgreSQL database.
 > `ENCRYPTION_KEY` differs between the VPS and Vercel deployments. A WhatsApp
 > session linked under one key cannot be decrypted by the other — keep one
 > canonical key per environment and back it up.
+
+---
+
+## Website-Connected Campaigns
+
+The campaign audience builder reads the SINZO storefront database directly, so
+admins never export/re-import a CSV just to reach existing customers.
+
+### Databases
+
+| Database | Role | Access |
+|---|---|---|
+| `neondb` | SINZO ecommerce — source of truth for customers, orders, products | **READ ONLY** |
+| `sinzo_wa` | WhatsApp CRM — source of truth for conversations, messages, campaigns | read/write |
+
+`COMMERCE_DATABASE_URL` points at `neondb`. `src/lib/commerce/gateway.ts` rejects
+any statement that is not a plain read, so the live storefront can never be
+written to by this application.
+
+### Sync
+
+    npm run sync:commerce
+
+Projects website customers and order lines into the CRM as `Customer` +
+`PurchaseFact` rows. It is an upsert keyed on the external id, so re-running is
+safe and never duplicates. The worker also runs it automatically every ~30 min.
+
+Phone numbers are normalised (`01712345678` → `8801712345678`) before matching,
+so a website customer and an existing WhatsApp contact merge into one record
+instead of becoming duplicates. Existing conversations, tags, opt-out status and
+campaign history are preserved.
+
+### Audience rules
+
+Rules are a JSON tree of `AND`/`OR`/`NOT` groups compiled to a single indexed
+SQL query — customers are never loaded into Node to be filtered. The safety
+floor (`status = ACTIVE`, `optedOut = false`) is ANDed on unconditionally and
+cannot be overridden by any rule combination.
+
+### Attribution
+
+Campaign links are rewritten to `/r/<token>`. The token is opaque — no phone
+number or customer id appears in a public URL. On click it redirects to the
+product page with `utm_campaign` + `sinzo_ref`. Orders are matched back either
+by that token in the order's attribution blob (high confidence) or by a
+click-then-order match on the same phone within 72h (medium confidence).
+Orders that cannot be reliably tied to a campaign are left unattributed —
+revenue is never guessed.

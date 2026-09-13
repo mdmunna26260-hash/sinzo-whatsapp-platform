@@ -27,12 +27,13 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  sessions     Session[]
-  auditLogs    AuditLog[]
-  sentMessages Message[]      @relation("AgentMessages")
-  campaigns    Campaign[]
-  mediaAssets  MediaAsset[]
-  imports      ContactImport[]
+  sessions       Session[]
+  auditLogs      AuditLog[]
+  sentMessages   Message[]       @relation("AgentMessages")
+  campaigns      Campaign[]
+  mediaAssets    MediaAsset[]
+  imports        ContactImport[]
+  savedAudiences SavedAudience[]
 
   @@index([email])
 }
@@ -70,27 +71,27 @@ enum WaStatus {
 
 /// One row per linked WhatsApp number. Multi-number ready.
 model WhatsAppAccount {
-  id             String     @id @default(cuid())
-  label          String     @default("Primary")
-  provider       WaProvider @default(BAILEYS)
-  status         WaStatus   @default(DISCONNECTED)
-  phoneNumber    String?
-  displayName    String?
-  deviceName     String?
-  platform       String?
-  isDefault      Boolean    @default(false)
-  isActive       Boolean    @default(true)
-  lastConnectedAt DateTime?
-  lastDisconnectAt DateTime?
-  lastError      String?
-  qrExpiresAt    DateTime?
+  id                  String     @id @default(cuid())
+  label               String     @default("Primary")
+  provider            WaProvider @default(BAILEYS)
+  status              WaStatus   @default(DISCONNECTED)
+  phoneNumber         String?
+  displayName         String?
+  deviceName          String?
+  platform            String?
+  isDefault           Boolean    @default(false)
+  isActive            Boolean    @default(true)
+  lastConnectedAt     DateTime?
+  lastDisconnectAt    DateTime?
+  lastError           String?
+  qrExpiresAt         DateTime?
   // Cloud API config (secret values are stored encrypted)
-  cloudPhoneNumberId String?
-  cloudWabaId        String?
-  cloudTokenEnc      String?
+  cloudPhoneNumberId  String?
+  cloudWabaId         String?
+  cloudTokenEnc       String?
   cloudVerifyTokenEnc String?
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
 
   sessionParts  WhatsAppSession[]
   conversations Conversation[]
@@ -142,13 +143,13 @@ model Product {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  images    ProductImage[]
-  variants  ProductVariant[]
-  sizeChart SizeChart?
-  orderItems     OrderItem[]
-  campaigns      Campaign[]
-  interests      CustomerInterest[]
-  conversations  Conversation[]
+  images        ProductImage[]
+  variants      ProductVariant[]
+  sizeChart     SizeChart?
+  orderItems    OrderItem[]
+  campaigns     Campaign[]
+  interests     CustomerInterest[]
+  conversations Conversation[]
 
   @@index([slug])
   @@index([isActive, inStock])
@@ -205,17 +206,17 @@ model SizeChart {
 }
 
 model SyncRun {
-  id          String    @id @default(cuid())
-  source      String    @default("website")
-  trigger     String    @default("manual")
-  status      String    @default("RUNNING")
-  productsSeen Int      @default(0)
-  created     Int       @default(0)
-  updated     Int       @default(0)
-  failed      Int       @default(0)
-  error       String?   @db.Text
-  startedAt   DateTime  @default(now())
-  finishedAt  DateTime?
+  id           String    @id @default(cuid())
+  source       String    @default("website")
+  trigger      String    @default("manual")
+  status       String    @default("RUNNING")
+  productsSeen Int       @default(0)
+  created      Int       @default(0)
+  updated      Int       @default(0)
+  failed       Int       @default(0)
+  error        String?   @db.Text
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
 
   @@index([startedAt])
 }
@@ -229,31 +230,39 @@ enum CustomerStatus {
 }
 
 model Customer {
-  id            String         @id @default(cuid())
-  phone         String         @unique // E.164, no '+'
-  waJid         String?        @unique
-  name          String?
-  pushName      String?
-  email         String?
-  country       String?        @default("BD")
-  city          String?
-  status        CustomerStatus @default(ACTIVE)
-  optedOut      Boolean        @default(false)
-  optedOutAt    DateTime?
-  marketingConsent Boolean     @default(false)
-  consentSource String?
-  totalOrders   Int            @default(0)
-  totalSpent    Decimal        @default(0) @db.Decimal(12, 2)
-  preferredSize String?
-  heightCm      Float?
-  weightKg      Float?
-  notes         String?        @db.Text
-  customFields  Json?
-  source        String?        @default("whatsapp")
-  firstContactAt DateTime      @default(now())
-  lastContactAt  DateTime      @default(now())
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  id               String         @id @default(cuid())
+  phone            String         @unique // E.164, no '+'
+  waJid            String?        @unique
+  name             String?
+  pushName         String?
+  email            String?
+  country          String?        @default("BD")
+  city             String?
+  status           CustomerStatus @default(ACTIVE)
+  optedOut         Boolean        @default(false)
+  optedOutAt       DateTime?
+  marketingConsent Boolean        @default(false)
+  consentSource    String?
+  totalOrders      Int            @default(0)
+  totalSpent       Decimal        @default(0) @db.Decimal(12, 2)
+  preferredSize    String?
+  heightCm         Float?
+  weightKg         Float?
+  notes            String?        @db.Text
+  customFields     Json?
+  source           String?        @default("whatsapp")
+  // ── Commerce projection (synced read-only from the SINZO ecommerce DB).
+  externalId       String?        @unique // "Customer.id" in the ecommerce DB
+  sourceSystem     String         @default("whatsapp") // whatsapp | website | import
+  lastOrderAt      DateTime?
+  firstOrderAt     DateTime?
+  area             String? // INSIDE_DHAKA | OUTSIDE_DHAKA
+  addressText      String?        @db.Text
+  syncedAt         DateTime?
+  firstContactAt   DateTime       @default(now())
+  lastContactAt    DateTime       @default(now())
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 
   conversations Conversation[]
   messages      Message[]
@@ -264,10 +273,113 @@ model Customer {
   optOutEvents  OptOut[]
   outbound      OutboundJob[]
 
+  purchases PurchaseFact[]
+  clicks    CampaignClick[]
+
   @@index([phone])
   @@index([optedOut])
   @@index([lastContactAt])
   @@index([createdAt])
+  @@index([lastOrderAt])
+  @@index([totalSpent])
+  @@index([area])
+  @@index([sourceSystem])
+}
+
+/// One row per ecommerce OrderItem, projected into the CRM so that audience
+/// rules (product / category / size / colour / recency / spend) can run as a
+/// single indexed SQL query. The ecommerce DB stays the source of truth; a
+/// re-sync overwrites these rows.
+model PurchaseFact {
+  id                String   @id @default(cuid())
+  customerId        String
+  externalOrderId   String
+  externalItemId    String   @unique
+  orderCode         String?
+  orderStatus       String
+  completed         Boolean  @default(false)
+  productExternalId String?
+  productTitle      String
+  productSlug       String?
+  categoryName      String?
+  size              String   @default("")
+  color             String   @default("")
+  qty               Int      @default(1)
+  price             Decimal  @default(0) @db.Decimal(12, 2)
+  lineTotal         Decimal  @default(0) @db.Decimal(12, 2)
+  area              String?
+  orderedAt         DateTime
+  syncedAt          DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@index([productExternalId])
+  @@index([categoryName])
+  @@index([size])
+  @@index([color])
+  @@index([orderedAt])
+  @@index([completed])
+  @@index([customerId, completed])
+}
+
+/// Reusable audience definition. Rules are stored as a JSON tree and recomputed
+/// on every use, so a saved audience follows the website data (spec §6).
+model SavedAudience {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  description String?
+  rules       Json      @default("{}")
+  isSystem    Boolean   @default(false)
+  lastCount   Int       @default(0)
+  lastCountAt DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([name])
+}
+
+/// Click on a tracked campaign link. The public token is opaque so no phone
+/// number or customer id is ever exposed in a URL (spec §21).
+model CampaignClick {
+  id           String    @id @default(cuid())
+  token        String    @unique
+  campaignId   String
+  customerId   String?
+  targetUrl    String    @db.Text
+  clicks       Int       @default(0)
+  firstClickAt DateTime?
+  lastClickAt  DateTime?
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+
+  campaign Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId])
+  @@index([customerId])
+}
+
+/// An ecommerce order reliably attributed to a campaign (spec §21).
+model CampaignOrder {
+  id              String   @id @default(cuid())
+  campaignId      String
+  customerId      String?
+  externalOrderId String
+  orderCode       String?
+  revenue         Decimal  @default(0) @db.Decimal(12, 2)
+  orderedAt       DateTime
+  method          String // "link" (tracked click) | "phone_window"
+  confidence      String   @default("high") // high | medium
+  createdAt       DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, externalOrderId])
+  @@index([campaignId])
 }
 
 model CustomerTag {
@@ -278,6 +390,7 @@ model CustomerTag {
   createdAt DateTime @default(now())
 
   customers CustomerTagLink[]
+
   @@index([name])
 }
 
@@ -323,24 +436,24 @@ enum ConversationStatus {
 }
 
 model Conversation {
-  id              String             @id @default(cuid())
-  customerId      String
-  accountId       String
-  mode            ConversationMode   @default(BOT)
-  status          ConversationStatus @default(OPEN)
-  unreadCount     Int                @default(0)
-  lastMessageAt   DateTime           @default(now())
+  id                 String             @id @default(cuid())
+  customerId         String
+  accountId          String
+  mode               ConversationMode   @default(BOT)
+  status             ConversationStatus @default(OPEN)
+  unreadCount        Int                @default(0)
+  lastMessageAt      DateTime           @default(now())
   lastMessagePreview String?
-  lastIntent      String?
-  contextProductId String?
-  contextSize     String?
-  contextColor    String?
-  contextOrderId  String?
-  handoverReason  String?
-  handoverAt      DateTime?
-  assignedToId    String?
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  lastIntent         String?
+  contextProductId   String?
+  contextSize        String?
+  contextColor       String?
+  contextOrderId     String?
+  handoverReason     String?
+  handoverAt         DateTime?
+  assignedToId       String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
 
   customer Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
   account  WhatsAppAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
@@ -387,35 +500,35 @@ enum MessageCategory {
 }
 
 model Message {
-  id           String           @id @default(cuid())
-  waMessageId  String? // provider message id, used for idempotency
+  id             String           @id @default(cuid())
+  waMessageId    String? // provider message id, used for idempotency
   conversationId String
-  customerId   String
-  accountId    String
-  direction    MessageDirection
-  kind         MessageKind      @default(TEXT)
-  category     MessageCategory  @default(SERVICE)
-  status       MessageStatus    @default(PENDING)
-  body         String?          @db.Text
-  mediaUrl     String?
-  mediaMime    String?
-  caption      String?          @db.Text
-  intent       String?
-  intentScore  Float?
-  isBot        Boolean          @default(false)
-  agentId      String?
-  campaignId   String?
-  error        String?          @db.Text
-  sentAt       DateTime?
-  deliveredAt  DateTime?
-  readAt       DateTime?
-  createdAt    DateTime         @default(now())
+  customerId     String
+  accountId      String
+  direction      MessageDirection
+  kind           MessageKind      @default(TEXT)
+  category       MessageCategory  @default(SERVICE)
+  status         MessageStatus    @default(PENDING)
+  body           String?          @db.Text
+  mediaUrl       String?
+  mediaMime      String?
+  caption        String?          @db.Text
+  intent         String?
+  intentScore    Float?
+  isBot          Boolean          @default(false)
+  agentId        String?
+  campaignId     String?
+  error          String?          @db.Text
+  sentAt         DateTime?
+  deliveredAt    DateTime?
+  readAt         DateTime?
+  createdAt      DateTime         @default(now())
 
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  conversation Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  customer     Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
   account      WhatsAppAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  agent        User?        @relation("AgentMessages", fields: [agentId], references: [id], onDelete: SetNull)
-  campaign     Campaign?    @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  agent        User?           @relation("AgentMessages", fields: [agentId], references: [id], onDelete: SetNull)
+  campaign     Campaign?       @relation(fields: [campaignId], references: [id], onDelete: SetNull)
 
   @@unique([accountId, waMessageId])
   @@index([conversationId, createdAt])
@@ -503,17 +616,17 @@ model OrderItem {
 // ───────────────────────── Automation / settings ─────────────────────────
 
 model AutomationRule {
-  id           String   @id @default(cuid())
-  intent       String   @unique
-  name         String
-  enabled      Boolean  @default(true)
-  responseText String   @db.Text
-  sendProduct  Boolean  @default(false)
-  sendSizeChart Boolean @default(false)
-  handover     Boolean  @default(false)
-  priority     Int      @default(100)
-  updatedAt    DateTime @updatedAt
-  createdAt    DateTime @default(now())
+  id            String   @id @default(cuid())
+  intent        String   @unique
+  name          String
+  enabled       Boolean  @default(true)
+  responseText  String   @db.Text
+  sendProduct   Boolean  @default(false)
+  sendSizeChart Boolean  @default(false)
+  handover      Boolean  @default(false)
+  priority      Int      @default(100)
+  updatedAt     DateTime @updatedAt
+  createdAt     DateTime @default(now())
 
   @@index([enabled])
 }
@@ -567,36 +680,36 @@ enum JobStatus {
 
 /// Single outbound queue for both service replies and campaign sends.
 model OutboundJob {
-  id             String          @id @default(cuid())
-  idempotencyKey String          @unique
-  accountId      String
-  customerId     String?
-  campaignId     String?
-  campaignMessageId String?      @unique
-  conversationId String?
-  phone          String
-  kind           MessageKind     @default(TEXT)
-  category       MessageCategory @default(SERVICE)
-  body           String?         @db.Text
-  mediaUrl       String?
-  mediaMime      String?
-  caption        String?         @db.Text
-  status         JobStatus       @default(QUEUED)
-  attempts       Int             @default(0)
-  maxAttempts    Int             @default(5)
-  priority       Int             @default(100)
-  scheduledAt    DateTime        @default(now())
-  lockedAt       DateTime?
-  lockedBy       String?
-  sentAt         DateTime?
-  failedAt       DateTime?
-  lastError      String?         @db.Text
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  id                String          @id @default(cuid())
+  idempotencyKey    String          @unique
+  accountId         String
+  customerId        String?
+  campaignId        String?
+  campaignMessageId String?         @unique
+  conversationId    String?
+  phone             String
+  kind              MessageKind     @default(TEXT)
+  category          MessageCategory @default(SERVICE)
+  body              String?         @db.Text
+  mediaUrl          String?
+  mediaMime         String?
+  caption           String?         @db.Text
+  status            JobStatus       @default(QUEUED)
+  attempts          Int             @default(0)
+  maxAttempts       Int             @default(5)
+  priority          Int             @default(100)
+  scheduledAt       DateTime        @default(now())
+  lockedAt          DateTime?
+  lockedBy          String?
+  sentAt            DateTime?
+  failedAt          DateTime?
+  lastError         String?         @db.Text
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
 
-  account  WhatsAppAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  customer Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  campaign Campaign?        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  account         WhatsAppAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  customer        Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  campaign        Campaign?        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   campaignMessage CampaignMessage? @relation(fields: [campaignMessageId], references: [id], onDelete: Cascade)
 
   @@index([status, scheduledAt, priority])
@@ -607,19 +720,19 @@ model OutboundJob {
 // ───────────────────────── Marketing / broadcast ─────────────────────────
 
 model ContactImport {
-  id           String   @id @default(cuid())
-  filename     String
-  uploadedById String?
-  totalRows    Int      @default(0)
-  validCount   Int      @default(0)
-  duplicateCount Int    @default(0)
-  invalidCount Int      @default(0)
-  importedCount Int     @default(0)
-  status       String   @default("PREVIEW") // PREVIEW | COMMITTED | DISCARDED
-  defaultTags  String[] @default([])
-  preview      Json?
-  createdAt    DateTime @default(now())
-  committedAt  DateTime?
+  id             String    @id @default(cuid())
+  filename       String
+  uploadedById   String?
+  totalRows      Int       @default(0)
+  validCount     Int       @default(0)
+  duplicateCount Int       @default(0)
+  invalidCount   Int       @default(0)
+  importedCount  Int       @default(0)
+  status         String    @default("PREVIEW") // PREVIEW | COMMITTED | DISCARDED
+  defaultTags    String[]  @default([])
+  preview        Json?
+  createdAt      DateTime  @default(now())
+  committedAt    DateTime?
 
   uploadedBy User? @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
 
@@ -642,42 +755,50 @@ enum CampaignType {
 }
 
 model Campaign {
-  id            String          @id @default(cuid())
-  name          String
-  type          CampaignType    @default(MARKETING)
-  status        CampaignStatus  @default(DRAFT)
-  accountId     String
-  createdById   String?
-  productId     String?
-  templateId    String?
-  bodyText      String          @db.Text
-  mediaAssetId  String?
-  linkUrl       String?
-  audienceFilter Json           @default("{}")
-  excludeOptedOut Boolean       @default(true)
-  scheduledAt   DateTime?
-  timezone      String          @default("Asia/Dhaka")
-  recurrence    String? // NONE | DAILY | WEEKLY | MONTHLY
-  recurrenceEndAt DateTime?
-  minGapHours   Int             @default(48)
-  throttlePerMinute Int         @default(12)
-  audienceCount Int             @default(0)
-  excludedCount Int             @default(0)
-  startedAt     DateTime?
-  completedAt   DateTime?
-  lastError     String?         @db.Text
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
+  id                String         @id @default(cuid())
+  name              String
+  type              CampaignType   @default(MARKETING)
+  status            CampaignStatus @default(DRAFT)
+  accountId         String
+  createdById       String?
+  productId         String?
+  templateId        String?
+  bodyText          String         @db.Text
+  mediaAssetId      String?
+  linkUrl           String?
+  audienceFilter    Json           @default("{}")
+  /// Rule tree for the website-connected audience builder (spec §4). When set,
+  /// it supersedes the legacy flat audienceFilter.
+  audienceRules     Json?
+  savedAudienceId   String?
+  /// Rewrite links as tracked redirects so orders can be attributed (spec §21).
+  trackLinks        Boolean        @default(true)
+  excludeOptedOut   Boolean        @default(true)
+  scheduledAt       DateTime?
+  timezone          String         @default("Asia/Dhaka")
+  recurrence        String? // NONE | DAILY | WEEKLY | MONTHLY
+  recurrenceEndAt   DateTime?
+  minGapHours       Int            @default(48)
+  throttlePerMinute Int            @default(12)
+  audienceCount     Int            @default(0)
+  excludedCount     Int            @default(0)
+  startedAt         DateTime?
+  completedAt       DateTime?
+  lastError         String?        @db.Text
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
 
-  account    WhatsAppAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  createdBy  User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  product    Product?         @relation(fields: [productId], references: [id], onDelete: SetNull)
-  template   MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  media      MediaAsset?      @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
-  messages   CampaignMessage[]
-  jobs       OutboundJob[]
-  chatMsgs   Message[]
-  analytics  CampaignAnalytics?
+  account          WhatsAppAccount    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  createdBy        User?              @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  product          Product?           @relation(fields: [productId], references: [id], onDelete: SetNull)
+  template         MessageTemplate?   @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  media            MediaAsset?        @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  messages         CampaignMessage[]
+  jobs             OutboundJob[]
+  chatMsgs         Message[]
+  analytics        CampaignAnalytics?
+  clicks           CampaignClick[]
+  attributedOrders CampaignOrder[]
 
   @@index([status, scheduledAt])
   @@index([createdAt])
@@ -694,25 +815,25 @@ enum CampaignMessageStatus {
 }
 
 model CampaignMessage {
-  id          String                @id @default(cuid())
-  campaignId  String
-  customerId  String
-  phone       String
-  renderedBody String               @db.Text
-  mediaUrl    String?
-  status      CampaignMessageStatus @default(QUEUED)
-  attempts    Int                   @default(0)
-  error       String?               @db.Text
-  scheduledAt DateTime?
-  sentAt      DateTime?
-  deliveredAt DateTime?
-  readAt      DateTime?
-  repliedAt   DateTime?
-  failedAt    DateTime?
-  createdAt   DateTime              @default(now())
+  id           String                @id @default(cuid())
+  campaignId   String
+  customerId   String
+  phone        String
+  renderedBody String                @db.Text
+  mediaUrl     String?
+  status       CampaignMessageStatus @default(QUEUED)
+  attempts     Int                   @default(0)
+  error        String?               @db.Text
+  scheduledAt  DateTime?
+  sentAt       DateTime?
+  deliveredAt  DateTime?
+  readAt       DateTime?
+  repliedAt    DateTime?
+  failedAt     DateTime?
+  createdAt    DateTime              @default(now())
 
-  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  campaign Campaign               @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  customer Customer               @relation(fields: [customerId], references: [id], onDelete: Cascade)
   events   MessageDeliveryEvent[]
   job      OutboundJob?
 
@@ -735,32 +856,36 @@ model MessageDeliveryEvent {
 }
 
 model CampaignAnalytics {
-  campaignId  String   @id
-  audience    Int      @default(0)
-  queued      Int      @default(0)
-  sent        Int      @default(0)
-  delivered   Int      @default(0)
-  read        Int      @default(0)
-  replied     Int      @default(0)
-  failed      Int      @default(0)
-  optedOut    Int      @default(0)
-  updatedAt   DateTime @updatedAt
+  campaignId String   @id
+  audience   Int      @default(0)
+  queued     Int      @default(0)
+  sent       Int      @default(0)
+  delivered  Int      @default(0)
+  read       Int      @default(0)
+  replied    Int      @default(0)
+  failed     Int      @default(0)
+  optedOut   Int      @default(0)
+  clicks     Int      @default(0)
+  /// Only orders that could be reliably attributed are counted (spec §20).
+  orders     Int      @default(0)
+  revenue    Decimal  @default(0) @db.Decimal(12, 2)
+  updatedAt  DateTime @updatedAt
 
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 }
 
 model MessageTemplate {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  category    String   @default("MARKETING")
-  body        String   @db.Text
-  mediaAssetId String?
-  variables   String[] @default([])
-  status      String   @default("ACTIVE") // ACTIVE | ARCHIVED | PENDING_APPROVAL | APPROVED | REJECTED
+  id                   String   @id @default(cuid())
+  name                 String   @unique
+  category             String   @default("MARKETING")
+  body                 String   @db.Text
+  mediaAssetId         String?
+  variables            String[] @default([])
+  status               String   @default("ACTIVE") // ACTIVE | ARCHIVED | PENDING_APPROVAL | APPROVED | REJECTED
   providerTemplateName String?
-  providerStatus String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  providerStatus       String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
   campaigns Campaign[]
   media     MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)

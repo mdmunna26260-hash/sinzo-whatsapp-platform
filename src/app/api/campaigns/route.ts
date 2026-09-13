@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { handler, ok, parsePaging } from '@/lib/server/api';
 import { getDefaultAccount } from '@/lib/whatsapp/manager';
 import { countAudience, type AudienceFilter } from '@/lib/marketing/segments';
+import { previewAudience } from '@/lib/marketing/audience';
+import type { RuleNode } from '@/lib/marketing/rules';
 import { audit } from '@/lib/logger';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,6 +29,10 @@ const schema = z.object({
   templateId: z.string().optional().nullable(),
   linkUrl: z.string().url().optional().or(z.literal('')).nullable(),
   audienceFilter: z.record(z.any()).default({ type: 'all' }),
+  // Website-connected rule tree (spec §4). Supersedes audienceFilter when set.
+  audienceRules: z.any().optional().nullable(),
+  savedAudienceId: z.string().optional().nullable(),
+  trackLinks: z.boolean().default(true),
   excludeOptedOut: z.boolean().default(true),
   scheduledAt: z.string().datetime().optional().nullable(),
   timezone: z.string().default('Asia/Dhaka'),
@@ -38,7 +44,21 @@ const schema = z.object({
 
 export const POST = handler(async ({ body, user, ip }) => {
   const account = await getDefaultAccount();
-  const counts = await countAudience(body.audienceFilter as AudienceFilter, body.excludeOptedOut);
+
+  // Resolve the audience: an explicit rule tree wins, then a saved audience,
+  // then the legacy flat filter.
+  let rules = (body.audienceRules ?? null) as RuleNode | null;
+  if (!rules && body.savedAudienceId) {
+    const saved = await prisma.savedAudience.findUnique({ where: { id: body.savedAudienceId } });
+    if (saved) rules = saved.rules as RuleNode | null;
+  }
+
+  const counts = rules
+    ? await (async () => {
+        const p = await previewAudience(rules, 0);
+        return { included: p.eligible, excluded: p.excluded.total };
+      })()
+    : await countAudience(body.audienceFilter as AudienceFilter, body.excludeOptedOut);
   const campaign = await prisma.campaign.create({
     data: {
       name: body.name, type: body.type, bodyText: body.bodyText,
@@ -46,6 +66,9 @@ export const POST = handler(async ({ body, user, ip }) => {
       productId: body.productId || null, mediaAssetId: body.mediaAssetId || null, templateId: body.templateId || null,
       linkUrl: body.linkUrl || null,
       audienceFilter: body.audienceFilter as object,
+      audienceRules: (rules ?? undefined) as object | undefined,
+      savedAudienceId: body.savedAudienceId || null,
+      trackLinks: body.trackLinks,
       excludeOptedOut: body.excludeOptedOut,
       scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : null,
       timezone: body.timezone,

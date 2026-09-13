@@ -5,6 +5,13 @@ import { idempotencyKey } from '../crypto';
 import { getAvailability, sortSizes } from '../products/service';
 import { enqueueOutbound } from './queue';
 import { buildAudienceWhere, countAudience, type AudienceFilter } from './segments';
+import { compileAudience, type RuleNode } from './rules';
+import { createTrackedLink, campaignRevenue } from './attribution';
+
+/** Dates shown to customers are always Asia/Dhaka local. */
+function formatDhakaDate(d: Date): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+}
 
 const log = scoped('campaigns');
 
@@ -18,6 +25,11 @@ export interface RenderVars {
   product_url?: string | null;
   size?: string | null;
   color?: string | null;
+  discount_price?: string | null;
+  last_order_product?: string | null;
+  last_order_date?: string | null;
+  last_order_size?: string | null;
+  last_order_color?: string | null;
   [k: string]: string | null | undefined;
 }
 
@@ -31,6 +43,12 @@ const FALLBACKS: Record<string, string> = {
   product_url: '',
   size: '',
   color: '',
+  discount_price: '',
+  // Deliberately neutral: never imply a purchase we cannot prove (spec §10).
+  last_order_product: 'your last order',
+  last_order_date: '',
+  last_order_size: '',
+  last_order_color: '',
 };
 
 /**
@@ -144,10 +162,16 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
  */
 export async function materializeCampaign(campaignId: string): Promise<{ queued: number; skipped: number }> {
   const campaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignId }, include: { media: true } });
-  const filter = (campaign.audienceFilter ?? {}) as AudienceFilter;
+
+  // Prefer the website-connected rule tree; fall back to the legacy flat filter
+  // so campaigns created before this upgrade keep working unchanged.
+  const rules = (campaign.audienceRules ?? null) as RuleNode | null;
+  const where = rules
+    ? compileAudience(rules, { excludeOptedOut: campaign.excludeOptedOut })
+    : buildAudienceWhere((campaign.audienceFilter ?? {}) as AudienceFilter, campaign.excludeOptedOut);
 
   const recipients = await prisma.customer.findMany({
-    where: buildAudienceWhere(filter, campaign.excludeOptedOut),
+    where,
     select: { id: true, phone: true, name: true, optedOut: true },
   });
 
@@ -176,8 +200,34 @@ export async function materializeCampaign(campaignId: string): Promise<{ queued:
       }
     }
 
-    const rendered = renderTemplate(campaign.bodyText, { name: c.name, ...pVars });
-    const bodyWithLink = campaign.linkUrl && !rendered.includes(campaign.linkUrl) ? `${rendered}\n\n${campaign.linkUrl}` : rendered;
+    // Per-customer variables come from real purchase history; missing values
+    // fall back rather than rendering "undefined" (spec §9).
+    const lastPurchase = await prisma.purchaseFact.findFirst({
+      where: { customerId: c.id, completed: true },
+      orderBy: { orderedAt: 'desc' },
+      select: { productTitle: true, orderedAt: true, size: true, color: true },
+    });
+
+    const rendered = renderTemplate(campaign.bodyText, {
+      name: c.name,
+      ...pVars,
+      last_order_product: lastPurchase?.productTitle ?? null,
+      last_order_date: lastPurchase ? formatDhakaDate(lastPurchase.orderedAt) : null,
+      last_order_size: lastPurchase?.size || null,
+      last_order_color: lastPurchase?.color || null,
+    });
+
+    // Rewrite the campaign link as a tracked redirect so the resulting website
+    // order can be attributed back to this campaign (spec §21).
+    let link = campaign.linkUrl;
+    if (link && campaign.trackLinks) {
+      try {
+        link = await createTrackedLink(campaignId, c.id, link);
+      } catch (e) {
+        await logError('campaigns.trackLink', e, { campaignId, customerId: c.id });
+      }
+    }
+    const bodyWithLink = link && !rendered.includes(link) ? `${rendered}\n\n${link}` : rendered;
     const scheduledAt = new Date(startAt.getTime() + Math.floor(i / throttle) * 60_000);
 
     try {
@@ -383,10 +433,19 @@ export async function refreshCampaignAnalytics(campaignId?: string) {
     const audience = grouped.reduce((s, g) => s + g._count._all, 0);
     const optedOut = await prisma.campaignMessage.count({ where: { campaignId: id, customer: { optedOut: true } } });
 
+    // Clicks and attributed revenue (spec §20/§21).
+    const clickAgg = await prisma.campaignClick.aggregate({ where: { campaignId: id }, _sum: { clicks: true } });
+    const { orders, revenue } = await campaignRevenue(id);
+
+    const stats = {
+      audience, queued: get('QUEUED'), sent, delivered, read,
+      replied: get('REPLIED'), failed: get('FAILED'), optedOut,
+      clicks: clickAgg._sum.clicks ?? 0, orders, revenue,
+    };
     await prisma.campaignAnalytics.upsert({
       where: { campaignId: id },
-      create: { campaignId: id, audience, queued: get('QUEUED'), sent, delivered, read, replied: get('REPLIED'), failed: get('FAILED'), optedOut },
-      update: { audience, queued: get('QUEUED'), sent, delivered, read, replied: get('REPLIED'), failed: get('FAILED'), optedOut },
+      create: { campaignId: id, ...stats },
+      update: stats,
     });
   }
 }

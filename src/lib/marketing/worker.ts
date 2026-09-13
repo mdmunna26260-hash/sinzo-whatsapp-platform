@@ -6,6 +6,9 @@ import { sendViaAccount } from '../whatsapp/manager';
 import { resolveMediaUrl } from '../whatsapp/media';
 import { backoffMs, claimJobs, reclaimStaleJobs } from './queue';
 import { runDueCampaigns, refreshCampaignAnalytics } from './campaigns';
+import { reconcileCampaignOrders } from './attribution';
+import { syncCommerceData } from '../commerce/sync';
+import { commerceConfigured } from '../commerce/gateway';
 
 const log = scoped('worker');
 const WORKER_ID = `w-${crypto.randomBytes(4).toString('hex')}`;
@@ -162,6 +165,14 @@ export async function tick() {
     if (tickCount % 6 === 0) {
       await runDueCampaigns();
       await refreshCampaignAnalytics();
+    }
+    // Attribution every ~5 min, website sync every ~30 min. Both are read-only
+    // towards the ecommerce DB and failure must never stall the send loop.
+    if (tickCount % 60 === 0) {
+      await reconcileCampaignOrders().catch((e) => logError('worker.attribution', e));
+    }
+    if (tickCount % 360 === 0 && commerceConfigured()) {
+      await syncCommerceData().catch((e) => logError('worker.commerceSync', e));
     }
 
     const settings = await getSettings();

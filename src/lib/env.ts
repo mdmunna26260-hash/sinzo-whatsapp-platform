@@ -7,6 +7,10 @@ const schema = z.object({
   ENCRYPTION_KEY: z.string().min(32, 'ENCRYPTION_KEY must be at least 32 characters'),
   SINZO_SITE_URL: z.string().url().default('https://sinzooffcial.com'),
   SINZO_API_URL: z.string().optional().default(''),
+  // Read-only connection to the SINZO ecommerce Postgres database. Optional:
+  // when unset, website-connected audiences are disabled and the CRM keeps
+  // working on its own data.
+  COMMERCE_DATABASE_URL: z.string().optional().default(''),
   SINZO_API_KEY: z.string().optional().default(''),
   WA_SESSION_DIR: z.string().default('./data/wa-sessions'),
   MEDIA_DIR: z.string().default('./data/media'),
