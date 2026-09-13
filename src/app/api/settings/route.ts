@@ -2,9 +2,23 @@ import { z } from 'zod';
 import { handler, ok } from '@/lib/server/api';
 import { getSettings, updateSettings } from '@/lib/bot/settings';
 import { audit } from '@/lib/logger';
+import { env } from '@/lib/env';
+import { aiConfigured, activeAiModel } from '@/lib/bot/ai';
 export const runtime = 'nodejs';
 
-export const GET = handler(async () => ok(await getSettings(true)));
+export const GET = handler(async () => {
+  const settings = await getSettings(true);
+  // Provider/model come from server env, never from the browser. The key itself
+  // is never returned — only whether one is present.
+  return ok({
+    ...settings,
+    ai: {
+      provider: env().AI_PROVIDER,
+      model: activeAiModel(),
+      keyPresent: aiConfigured(),
+    },
+  });
+});
 
 const schema = z.object({
   botEnabled: z.boolean().optional(),

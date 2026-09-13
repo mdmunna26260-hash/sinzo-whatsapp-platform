@@ -32,6 +32,17 @@ Valid intents: GREETING, PRICE, PRODUCT, SIZE, SIZE_CHART, SIZE_RECOMMEND, COLOR
 productQuery: the product the customer means (e.g. "black baggy pant"), or null.
 clarification: if intent is UNKNOWN or confidence < 0.5, a SHORT Banglish question (max 15 words) asking what they need. Otherwise null.`;
 
+/** Per-provider default model, used when AI_MODEL is not explicitly set. */
+const DEFAULT_MODEL: Record<string, string> = {
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-5-haiku-latest',
+  gemini: 'gemini-flash-lite-latest',
+};
+
+function modelFor(provider: string, configured: string): string {
+  return configured.trim() || DEFAULT_MODEL[provider] || '';
+}
+
 export function aiConfigured(): boolean {
   const e = env();
   return e.AI_PROVIDER !== 'none' && !!e.AI_API_KEY;
@@ -58,7 +69,7 @@ export async function classifyWithAi(
     .join('\n\n');
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 15000);
 
   try {
     if (e.AI_PROVIDER === 'openai') {
@@ -67,7 +78,7 @@ export async function classifyWithAi(
         headers: { Authorization: `Bearer ${e.AI_API_KEY}`, 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          model: e.AI_MODEL || 'gpt-4o-mini',
+          model: modelFor('openai', e.AI_MODEL),
           temperature: 0,
           max_tokens: 200,
           response_format: { type: 'json_object' },
@@ -82,13 +93,40 @@ export async function classifyWithAi(
       return parse(json.choices?.[0]?.message?.content);
     }
 
+    if (e.AI_PROVIDER === 'gemini') {
+      const model = modelFor('gemini', e.AI_MODEL);
+      const res = await fetchWithRetry(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: { 'x-goog-api-key': e.AI_API_KEY, 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 300,
+              responseMimeType: 'application/json',
+            },
+          }),
+        },
+      );
+      if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      const json: any = await res.json();
+      // Gemini 3 models interleave reasoning parts; concatenate only real text.
+      const parts = json.candidates?.[0]?.content?.parts;
+      const text = Array.isArray(parts) ? parts.map((p: any) => p?.text ?? '').join('') : undefined;
+      return parse(text);
+    }
+
     if (e.AI_PROVIDER === 'anthropic') {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'x-api-key': e.AI_API_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          model: e.AI_MODEL || 'claude-3-5-haiku-latest',
+          model: modelFor('anthropic', e.AI_MODEL),
           max_tokens: 300,
           temperature: 0,
           system: SYSTEM_PROMPT,
@@ -110,6 +148,22 @@ export async function classifyWithAi(
   }
 }
 
+/**
+ * Gemini's free tier intermittently answers 503 UNAVAILABLE / 429 under load.
+ * Two quick retries recover almost all of those; anything else fails fast so
+ * the caller can fall back to the deterministic rule engine.
+ */
+async function fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
+  let last: Response | null = null;
+  for (let i = 0; i < attempts; i++) {
+    const res = await fetch(url, init);
+    if (res.ok || (res.status !== 503 && res.status !== 429)) return res;
+    last = res;
+    if (i < attempts - 1) await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+  }
+  return last as Response;
+}
+
 const VALID: Intent[] = ['GREETING','PRICE','PRODUCT','SIZE','SIZE_CHART','SIZE_RECOMMEND','COLOR','STOCK','DELIVERY','PAYMENT','ORDER','TRACKING','HUMAN','OPT_OUT','THANKS','UNKNOWN'];
 
 function parse(raw: unknown): AiClassification | null {
@@ -128,4 +182,11 @@ function parse(raw: unknown): AiClassification | null {
     log.warn('failed to parse AI response');
     return null;
   }
+}
+
+/** Which model will actually be called, for display in Settings. */
+export function activeAiModel(): string {
+  const e = env();
+  if (e.AI_PROVIDER === 'none') return '';
+  return modelFor(e.AI_PROVIDER, e.AI_MODEL);
 }

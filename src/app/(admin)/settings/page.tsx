@@ -64,6 +64,22 @@ export default function SettingsPage() {
           <Toggle label="Bot enabled" hint="Master switch for all automated replies" checked={form.botEnabled} onChange={(v) => set('botEnabled', v)} />
           <Toggle label="Auto reply" hint="Respond automatically to incoming customer messages" checked={form.autoReplyEnabled} onChange={(v) => set('autoReplyEnabled', v)} />
           <Toggle label="AI understanding" hint="Use an LLM only for low-confidence messages. Prices, stock and orders always come from the database." checked={form.aiEnabled} onChange={(v) => set('aiEnabled', v)} />
+          {form.ai && (
+            <div className="mt-1">
+              {form.ai.provider === 'none' || !form.ai.keyPresent ? (
+                <div className="badge badge-amber" style={{ display: 'block', padding: '9px 12px', borderRadius: 8, whiteSpace: 'normal', lineHeight: 1.55 }}>
+                  No AI provider configured. The Bangla/Banglish rule engine handles every message on its own.
+                  To enable Gemini, set <span className="mono">AI_PROVIDER=gemini</span> and <span className="mono">AI_API_KEY</span> in your environment, then redeploy.
+                </div>
+              ) : (
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <span className="badge badge-green"><span className="dot" />{form.ai.provider}</span>
+                  <span className="badge mono">{form.ai.model}</span>
+                  {!form.aiEnabled && <span className="badge">configured but off</span>}
+                </div>
+              )}
+            </div>
+          )}
           <div className="grid grid-2 mt-2" style={{ gap: 12 }}>
             <Num label="Typing delay (ms)" hint="Pause before each bot reply" value={form.messageDelayMs} onChange={(v) => set('messageDelayMs', v)} />
             <Num label="Max outbound / minute" hint="Global send rate cap across bot and campaigns" value={form.maxOutboundPerMinute} onChange={(v) => set('maxOutboundPerMinute', v)} />

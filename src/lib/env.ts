@@ -10,9 +10,11 @@ const schema = z.object({
   SINZO_API_KEY: z.string().optional().default(''),
   WA_SESSION_DIR: z.string().default('./data/wa-sessions'),
   MEDIA_DIR: z.string().default('./data/media'),
-  AI_PROVIDER: z.enum(['none', 'openai', 'anthropic']).default('none'),
+  AI_PROVIDER: z.enum(['none', 'openai', 'anthropic', 'gemini']).default('none'),
   AI_API_KEY: z.string().optional().default(''),
-  AI_MODEL: z.string().optional().default('gpt-4o-mini'),
+  // Left blank on purpose: each provider resolves its own sensible default
+  // (see DEFAULT_MODEL in src/lib/bot/ai.ts). Set this only to override.
+  AI_MODEL: z.string().optional().default(''),
   LOG_LEVEL: z.string().default('info'),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(3),
 });
