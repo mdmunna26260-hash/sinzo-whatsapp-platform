@@ -76,6 +76,11 @@ export function peekAdapter(accountId: string): WhatsAppAdapter | undefined {
 }
 
 export async function connectAccount(accountId?: string): Promise<ConnectionState> {
+  if (transportDisabled()) {
+    throw new Error(
+      'WhatsApp linking is disabled on this deployment. The bot runs on your own PC — open the dashboard there to scan the QR code.',
+    );
+  }
   const adapter = await getAdapter(accountId);
   await adapter.connect();
   return adapter.getState();
@@ -166,9 +171,25 @@ export async function saveCloudCredentials(accountId: string, creds: { phoneNumb
  * Restore live sessions after a server restart. Accounts with stored
  * credentials reconnect automatically — no manual restart required.
  */
+/**
+ * A Baileys session may only be held by ONE process. Serverless platforms boot
+ * a fresh instance per request, so every one of them would grab the session and
+ * kick the real owner off with "Stream Errored (conflict)". Set
+ * WA_TRANSPORT=off wherever the bot itself is not supposed to run.
+ */
+export function transportDisabled(): boolean {
+  if (process.env.WA_TRANSPORT === 'off') return true;
+  // Vercel is serverless: never hold a socket there unless explicitly allowed.
+  return !!process.env.VERCEL && process.env.WA_TRANSPORT !== 'on';
+}
+
 export async function bootstrapConnections(): Promise<void> {
   if (store.bootstrapped) return;
   store.bootstrapped = true;
+  if (transportDisabled()) {
+    log.info('whatsapp transport disabled here — not restoring the session (another process owns it)');
+    return;
+  }
   try {
     const accounts = await prisma.whatsAppAccount.findMany({ where: { isActive: true } });
     for (const acc of accounts) {
