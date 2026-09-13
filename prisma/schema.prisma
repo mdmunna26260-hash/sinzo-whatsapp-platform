@@ -223,6 +223,19 @@ model SyncRun {
 
 // ───────────────────────── CRM ─────────────────────────
 
+/// Whether a number can actually receive a WhatsApp message.
+/// INVALID / NOT_ON_WHATSAPP / WHATSAPP_ELIGIBLE / UNKNOWN are properties of the
+/// number itself and are stored on the customer. OPTED_OUT is derived at read
+/// time from Customer.optedOut so there is only ever one source of truth for
+/// consent — see effectiveEligibility() in src/lib/whatsapp/eligibility.ts.
+enum WhatsAppEligibility {
+  UNKNOWN
+  WHATSAPP_ELIGIBLE
+  NOT_ON_WHATSAPP
+  INVALID
+  OPTED_OUT
+}
+
 enum CustomerStatus {
   ACTIVE
   BLOCKED
@@ -259,6 +272,10 @@ model Customer {
   area             String? // INSIDE_DHAKA | OUTSIDE_DHAKA
   addressText      String?        @db.Text
   syncedAt         DateTime?
+  // ── WhatsApp reachability (see src/lib/whatsapp/eligibility.ts)
+  waEligibility    WhatsAppEligibility @default(UNKNOWN)
+  waCheckedAt      DateTime?
+  waCheckError     String?
   firstContactAt   DateTime       @default(now())
   lastContactAt    DateTime       @default(now())
   createdAt        DateTime       @default(now())
@@ -284,6 +301,7 @@ model Customer {
   @@index([totalSpent])
   @@index([area])
   @@index([sourceSystem])
+  @@index([waEligibility])
 }
 
 /// One row per ecommerce OrderItem, projected into the CRM so that audience

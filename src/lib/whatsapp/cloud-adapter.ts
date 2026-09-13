@@ -200,6 +200,15 @@ export class CloudApiAdapter implements WhatsAppAdapter {
     }
   }
 
+  /**
+   * The Cloud API has no contact-verification endpoint: reachability is only
+   * learned from the result of an actual send. Returning undefined keeps the
+   * contact at UNKNOWN rather than wrongly marking them unreachable.
+   */
+  async checkNumber(): Promise<boolean | undefined> {
+    return undefined;
+  }
+
   async markRead(providerMessageId: string): Promise<void> {
     if (!this.token || !this.phoneNumberId) return;
     try {

@@ -7,6 +7,7 @@ import { resolveMediaUrl } from '../whatsapp/media';
 import { backoffMs, claimJobs, reclaimStaleJobs } from './queue';
 import { runDueCampaigns, refreshCampaignAnalytics } from './campaigns';
 import { reconcileCampaignOrders } from './attribution';
+import { noteSendOutcome } from '../whatsapp/eligibility';
 import { syncCommerceData } from '../commerce/sync';
 import { commerceConfigured } from '../commerce/gateway';
 
@@ -82,11 +83,17 @@ async function processJob(job: Awaited<ReturnType<typeof claimJobs>>[number]) {
         });
       }
     }
+    // A delivered send proves the number is on WhatsApp.
+    await noteSendOutcome(job.customerId, true);
     return;
   }
 
   // ── Failure path
   if (result.rateLimited) enterCooldown(60_000);
+
+  // If the provider says the recipient is not a WhatsApp user, remember it so
+  // future campaigns skip them instead of retrying forever.
+  await noteSendOutcome(job.customerId, false, result.error);
 
   const attempts = job.attempts + 1;
   const retryable = result.retryable !== false && attempts < job.maxAttempts;

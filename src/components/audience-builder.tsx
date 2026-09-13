@@ -8,7 +8,7 @@ export type RuleField =
   | 'ordered' | 'never_ordered' | 'order_count' | 'total_spent'
   | 'last_order_within' | 'last_order_before' | 'product' | 'category'
   | 'size' | 'color' | 'area' | 'city' | 'tag' | 'source_system'
-  | 'has_conversation' | 'product_interest' | 'marketing_consent';
+  | 'has_conversation' | 'product_interest' | 'marketing_consent' | 'wa_eligibility';
 
 export interface RuleLeaf {
   field: RuleField;
@@ -26,7 +26,7 @@ export const isGroup = (n: RuleNode): n is RuleGroup =>
 export interface AudiencePreview {
   description: string;
   matching: number;
-  excluded: { optedOut: number; blocked: number; invalidNumbers: number; total: number };
+  excluded: { optedOut: number; blocked: number; invalidNumbers: number; notOnWhatsApp: number; total: number };
   eligible: number;
   sample: {
     id: string; name: string | null; phone: string; totalOrders: number;
@@ -56,6 +56,7 @@ const FIELDS: { value: RuleField; label: string; input: InputKind; group: string
   { value: 'source_system', label: 'Source', input: 'list', group: 'Other', hint: 'website / whatsapp / import / both' },
   { value: 'has_conversation', label: 'Has chatted on WhatsApp', input: 'none', group: 'Other' },
   { value: 'marketing_consent', label: 'Marketing consent', input: 'bool', group: 'Other' },
+  { value: 'wa_eligibility', label: 'WhatsApp status', input: 'list', group: 'Other', hint: 'WHATSAPP_ELIGIBLE, NOT_ON_WHATSAPP, UNKNOWN, INVALID, OPTED_OUT' },
 ];
 
 const fieldMeta = (f: RuleField) => FIELDS.find((x) => x.value === f);
@@ -388,6 +389,7 @@ export default function AudienceBuilder({
                 <span className="badge">opted out: {preview.excluded.optedOut}</span>
                 <span className="badge">blocked: {preview.excluded.blocked}</span>
                 <span className="badge">invalid numbers: {preview.excluded.invalidNumbers}</span>
+                <span className="badge">not on WhatsApp: {preview.excluded.notOnWhatsApp ?? 0}</span>
               </div>
 
               {preview.sample.length > 0 && (

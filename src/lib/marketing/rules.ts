@@ -29,7 +29,8 @@ export type RuleField =
   | 'source_system'      // { values[] } website | whatsapp | import | both
   | 'has_conversation'
   | 'product_interest'   // { productIds[] } — browsing/chat interest, not a purchase
-  | 'marketing_consent';
+  | 'marketing_consent'
+  | 'wa_eligibility';     // { values[] } WHATSAPP_ELIGIBLE | NOT_ON_WHATSAPP | UNKNOWN | INVALID
 
 export type Comparison = 'gte' | 'lte' | 'eq' | 'gt' | 'lt';
 
@@ -144,6 +145,17 @@ function compileLeaf(leaf: RuleLeaf): Prisma.CustomerWhereInput | null {
     case 'marketing_consent':
       return { marketingConsent: leaf.value !== false };
 
+    case 'wa_eligibility': {
+      if (!vals.length) return null;
+      // OPTED_OUT is derived from Customer.optedOut, not stored on the enum column.
+      const optedOut = vals.includes('OPTED_OUT');
+      const stored = vals.filter((v) => v !== 'OPTED_OUT');
+      const or: Prisma.CustomerWhereInput[] = [];
+      if (stored.length) or.push({ waEligibility: { in: stored as never[] } });
+      if (optedOut) or.push({ optedOut: true });
+      return or.length === 1 ? or[0] : { OR: or };
+    }
+
     default:
       return null;
   }
@@ -168,6 +180,8 @@ export function compileRules(node: RuleNode | null | undefined): Prisma.Customer
 export interface CompileOptions {
   /** Marketing campaigns must exclude opted-out contacts; transactional need not. */
   excludeOptedOut?: boolean;
+  /** Drop numbers confirmed to be absent from WhatsApp (default true). */
+  excludeNotOnWhatsApp?: boolean;
 }
 
 /**
@@ -175,9 +189,14 @@ export interface CompileOptions {
  * Callers cannot opt out of ACTIVE-status or blocked-contact filtering.
  */
 export function compileAudience(rules: RuleNode | null | undefined, opts: CompileOptions = {}): Prisma.CustomerWhereInput {
-  const { excludeOptedOut = true } = opts;
+  const { excludeOptedOut = true, excludeNotOnWhatsApp = true } = opts;
   const floor: Prisma.CustomerWhereInput[] = [{ status: 'ACTIVE' }];
   if (excludeOptedOut) floor.push({ optedOut: false });
+  // A number the provider confirmed is not on WhatsApp can never receive a
+  // message, so it is dropped from every recipient list.
+  if (excludeNotOnWhatsApp) {
+    floor.push({ waEligibility: { notIn: ['NOT_ON_WHATSAPP', 'INVALID'] } });
+  }
 
   const compiled = compileRules(rules);
   if (compiled) floor.push(compiled);
@@ -213,6 +232,7 @@ export function describeRules(node: RuleNode | null | undefined): string {
     case 'has_conversation': return 'has chatted on WhatsApp';
     case 'product_interest': return `interested in: ${list}`;
     case 'marketing_consent': return l.value === false ? 'no marketing consent' : 'gave marketing consent';
+    case 'wa_eligibility': return `WhatsApp status: ${list}`;
     default: return '';
   }
 }

@@ -6,7 +6,9 @@ import { getAvailability, sortSizes } from '../products/service';
 import { enqueueOutbound } from './queue';
 import { buildAudienceWhere, countAudience, type AudienceFilter } from './segments';
 import { compileAudience, type RuleNode } from './rules';
+import { previewAudience } from './audience';
 import { createTrackedLink, campaignRevenue } from './attribution';
+import { isSendable } from '../whatsapp/eligibility';
 
 /** Dates shown to customers are always Asia/Dhaka local. */
 function formatDhakaDate(d: Date): string {
@@ -98,6 +100,7 @@ export async function productVars(productId: string | null): Promise<RenderVars>
 export interface SafetyCheck {
   audience: number;
   excludedOptedOut: number;
+  excludedNotOnWhatsApp: number;
   excludedRecentlyMessaged: number;
   finalRecipients: number;
   mediaCount: number;
@@ -111,7 +114,32 @@ export interface SafetyCheck {
 export async function campaignSafetyCheck(campaignId: string): Promise<SafetyCheck> {
   const campaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignId }, include: { media: true, product: true } });
   const filter = (campaign.audienceFilter ?? {}) as AudienceFilter;
-  const counts = await countAudience(filter, campaign.excludeOptedOut);
+  const campaignRules = (campaign.audienceRules ?? null) as RuleNode | null;
+
+  // Use the same where-clause the send will use, so the numbers shown to the
+  // admin match what is actually enqueued.
+  const audienceWhere = campaignRules
+    ? compileAudience(campaignRules, { excludeOptedOut: campaign.excludeOptedOut })
+    : buildAudienceWhere(filter, campaign.excludeOptedOut);
+
+  const counts = campaignRules
+    ? await (async () => {
+        const p = await previewAudience(campaignRules, 0);
+        return { included: p.eligible, excluded: p.excluded.total };
+      })()
+    : await countAudience(filter, campaign.excludeOptedOut);
+
+  // Numbers the provider confirmed are not reachable on WhatsApp.
+  const excludedNotOnWhatsApp = await prisma.customer.count({
+    where: {
+      AND: [
+        campaignRules
+          ? compileAudience(campaignRules, { excludeOptedOut: campaign.excludeOptedOut, excludeNotOnWhatsApp: false })
+          : buildAudienceWhere(filter, campaign.excludeOptedOut),
+        { waEligibility: { in: ['NOT_ON_WHATSAPP', 'INVALID'] } },
+      ],
+    },
+  });
 
   // Frequency guard: don't re-hit anyone messaged by a campaign very recently.
   let excludedRecentlyMessaged = 0;
@@ -120,7 +148,7 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
     excludedRecentlyMessaged = await prisma.customer.count({
       where: {
         AND: [
-          buildAudienceWhere(filter, campaign.excludeOptedOut),
+          audienceWhere,
           { campaignMsgs: { some: { sentAt: { gte: cutoff }, campaign: { type: 'MARKETING' } } } },
         ],
       },
@@ -135,6 +163,7 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
   const vars = extractVariables(campaign.bodyText);
   const unknown = vars.filter((v) => !SUPPORTED_VARIABLES.includes(v as never));
   if (unknown.length) warnings.push(`Unknown variables will use a safe fallback: ${unknown.join(', ')}`);
+  if (excludedNotOnWhatsApp > 0) warnings.push(`${excludedNotOnWhatsApp} contact(s) are not on WhatsApp and will be skipped.`);
   if (vars.some((v) => ['product_name', 'price', 'product_url', 'size', 'color', 'discount'].includes(v)) && !campaign.productId) {
     warnings.push('Message uses product variables but no product is linked.');
   }
@@ -144,6 +173,7 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
   return {
     audience: counts.included + counts.excluded,
     excludedOptedOut: counts.excluded,
+    excludedNotOnWhatsApp,
     excludedRecentlyMessaged,
     finalRecipients,
     mediaCount: campaign.mediaAssetId ? 1 : 0,
@@ -172,7 +202,7 @@ export async function materializeCampaign(campaignId: string): Promise<{ queued:
 
   const recipients = await prisma.customer.findMany({
     where,
-    select: { id: true, phone: true, name: true, optedOut: true },
+    select: { id: true, phone: true, name: true, optedOut: true, waEligibility: true },
   });
 
   const pVars = await productVars(campaign.productId);
@@ -184,8 +214,13 @@ export async function materializeCampaign(campaignId: string): Promise<{ queued:
   const startAt = campaign.scheduledAt && campaign.scheduledAt > new Date() ? campaign.scheduledAt : new Date();
 
   for (const [i, c] of recipients.entries()) {
-    // Final opt-out guard at send time — status may have changed since planning.
+    // Final guards at send time — status may have changed since planning.
     if (campaign.excludeOptedOut && c.optedOut) {
+      skipped++;
+      continue;
+    }
+    // Never enqueue a number the provider told us is not on WhatsApp.
+    if (!isSendable(c)) {
       skipped++;
       continue;
     }

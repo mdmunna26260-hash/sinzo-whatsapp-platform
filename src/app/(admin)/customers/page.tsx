@@ -6,6 +6,7 @@ import { api, bdt, Empty, ErrorState, initials, Modal, Pagination, Skeleton, tim
 interface Customer {
   id: string; name: string | null; phone: string; email: string | null; city: string | null;
   optedOut: boolean; totalOrders: number; totalSpent: string; lastContactAt: string; createdAt: string; status: string;
+  waEligibility?: string; waCheckedAt?: string | null;
   tags: { tag: { name: string } }[]; _count: { orders: number; conversations: number };
 }
 
@@ -13,6 +14,19 @@ const SEGMENTS = [
   ['all', 'All contacts'], ['new', 'New customers'], ['existing', 'Existing customers'],
   ['repeat', 'Repeat customers'], ['never_ordered', 'Never ordered'], ['interested', 'Interested'],
 ] as const;
+
+/** Reachability badge. OPTED_OUT is shown by the caller since consent wins. */
+function WaBadge({ status }: { status: string }) {
+  const map: Record<string, { cls: string; label: string; title: string }> = {
+    WHATSAPP_ELIGIBLE: { cls: 'badge-green', label: 'On WhatsApp', title: 'Confirmed reachable on WhatsApp' },
+    NOT_ON_WHATSAPP: { cls: 'badge-red', label: 'Not on WhatsApp', title: 'Provider confirmed this number has no WhatsApp account — excluded from campaigns' },
+    INVALID: { cls: 'badge-red', label: 'Invalid number', title: 'Number cannot be normalised and can never be messaged' },
+    OPTED_OUT: { cls: 'badge-red', label: 'Opted out', title: 'Customer withdrew consent' },
+    UNKNOWN: { cls: '', label: 'Unchecked', title: 'Not verified yet — will still be attempted' },
+  };
+  const m = map[status] ?? map.UNKNOWN;
+  return <span className={`badge ${m.cls}`} title={m.title}>{m.label}</span>;
+}
 
 export default function CustomersPage() {
   const { push } = useToast();
@@ -23,6 +37,27 @@ export default function CustomersPage() {
   const [detail, setDetail] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [eligibility, setEligibility] = useState('ALL');
+
+  // Ask WhatsApp which of these numbers actually exist. Numbers confirmed
+  // absent are excluded from every future campaign.
+  const checkNumbers = async () => {
+    setChecking(true);
+    try {
+      const r = await api<{ checked: number; eligible: number; notOnWhatsApp: number; invalid: number; unknown: number }>(
+        '/api/eligibility/check', { method: 'POST', body: JSON.stringify({ limit: 200 }) },
+      );
+      push({
+        kind: 'success',
+        title: `Checked ${r.checked} numbers`,
+        msg: `${r.eligible} on WhatsApp · ${r.notOnWhatsApp} not · ${r.invalid} invalid · ${r.unknown} unknown`,
+      });
+      reload();
+    } catch (e) {
+      push({ kind: 'error', title: 'Check failed', msg: e instanceof Error ? e.message : '' });
+    } finally { setChecking(false); }
+  };
 
   // Pull the latest customers/orders from the SINZO website (read-only source).
   const syncWebsite = async () => {
@@ -38,8 +73,8 @@ export default function CustomersPage() {
     } finally { setSyncing(false); }
   };
 
-  const url = `/api/customers?page=${page}&pageSize=25&segment=${segment}${q ? `&q=${encodeURIComponent(q)}` : ''}${includeOptedOut ? '&includeOptedOut=1' : ''}`;
-  const { data, loading, error, reload } = useApi<{ items: Customer[]; pages: number; total: number }>(url, { deps: [page, q, segment, includeOptedOut] });
+  const url = `/api/customers?page=${page}&pageSize=25&segment=${segment}${q ? `&q=${encodeURIComponent(q)}` : ''}${includeOptedOut ? '&includeOptedOut=1' : ''}${eligibility !== 'ALL' ? `&eligibility=${eligibility}` : ''}`;
+  const { data, loading, error, reload } = useApi<{ items: Customer[]; pages: number; total: number }>(url, { deps: [page, q, segment, includeOptedOut, eligibility] });
 
   return (
     <div className="content">
@@ -54,10 +89,21 @@ export default function CustomersPage() {
             <select className="select" style={{ width: 175 }} value={segment} onChange={(e) => { setSegment(e.target.value); setPage(1); }}>
               {SEGMENTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
+            <select className="select" style={{ width: 165 }} value={eligibility} onChange={(e) => { setEligibility(e.target.value); setPage(1); }} title="Filter by WhatsApp reachability">
+              <option value="ALL">Any WhatsApp status</option>
+              <option value="WHATSAPP_ELIGIBLE">On WhatsApp</option>
+              <option value="NOT_ON_WHATSAPP">Not on WhatsApp</option>
+              <option value="UNKNOWN">Unchecked</option>
+              <option value="INVALID">Invalid number</option>
+              <option value="OPTED_OUT">Opted out</option>
+            </select>
             <label className="row small" style={{ gap: 6, cursor: 'pointer' }}>
               <input type="checkbox" checked={includeOptedOut} onChange={(e) => setIncludeOptedOut(e.target.checked)} />
               Show opted-out
             </label>
+            <button className="btn" onClick={checkNumbers} disabled={checking} title="Verify which contacts have a WhatsApp account">
+              {checking && <span className="spinner" />}Check WhatsApp
+            </button>
             <button className="btn" onClick={syncWebsite} disabled={syncing} title="Pull customers and orders from sinzooffcial.com">
               {syncing && <span className="spinner" />}Sync website
             </button>
@@ -96,7 +142,11 @@ export default function CustomersPage() {
                         <td>{c.totalOrders}</td>
                         <td>{bdt(c.totalSpent)}</td>
                         <td className="small muted">{timeAgo(c.lastContactAt)}</td>
-                        <td>{c.optedOut ? <span className="badge badge-red">Opted out</span> : <span className="badge badge-green">Subscribed</span>}</td>
+                        <td>
+                          {c.optedOut
+                            ? <span className="badge badge-red">Opted out</span>
+                            : <WaBadge status={c.waEligibility ?? 'UNKNOWN'} />}
+                        </td>
                         <td><button className="btn btn-sm btn-ghost" onClick={() => setDetail(c.id)}>View</button></td>
                       </tr>
                     ))}

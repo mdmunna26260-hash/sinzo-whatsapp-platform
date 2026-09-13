@@ -9,7 +9,7 @@ import { compileAudience, compileRules, describeRules, type RuleNode } from './r
 export interface AudiencePreview {
   description: string;
   matching: number;
-  excluded: { optedOut: number; blocked: number; invalidNumbers: number; total: number };
+  excluded: { optedOut: number; blocked: number; invalidNumbers: number; notOnWhatsApp: number; total: number };
   eligible: number;
   sample: AudienceSampleRow[];
 }
@@ -37,10 +37,16 @@ export async function previewAudience(rules: RuleNode | null, sampleSize = SAMPL
   // see how many contacts were removed for protection reasons.
   const rulesOnly = compiled ?? {};
 
-  const [matching, optedOut, blocked] = await Promise.all([
+  const [matching, optedOut, blocked, notOnWhatsApp, invalidFlagged] = await Promise.all([
     prisma.customer.count({ where: rulesOnly }),
     prisma.customer.count({ where: { AND: [rulesOnly, { optedOut: true }] } }),
     prisma.customer.count({ where: { AND: [rulesOnly, { optedOut: false }, { status: { not: 'ACTIVE' } }] } }),
+    prisma.customer.count({
+      where: { AND: [rulesOnly, { optedOut: false }, { status: 'ACTIVE' }, { waEligibility: 'NOT_ON_WHATSAPP' }] },
+    }),
+    prisma.customer.count({
+      where: { AND: [rulesOnly, { optedOut: false }, { status: 'ACTIVE' }, { waEligibility: 'INVALID' }] },
+    }),
   ]);
 
   const eligibleWhere = compileAudience(rules, { excludeOptedOut: true });
@@ -48,9 +54,12 @@ export async function previewAudience(rules: RuleNode | null, sampleSize = SAMPL
   // Invalid numbers are detected by normalising, which cannot be expressed in
   // SQL — scan only the already-safe set, selecting just the phone column.
   const phones = await prisma.customer.findMany({ where: eligibleWhere, select: { phone: true } });
-  const invalidNumbers = phones.filter((p) => !normalizePhone(p.phone).ok).length;
+  // `phones` already excludes NOT_ON_WHATSAPP/INVALID via the safety floor, so
+  // this catches anything that fails normalisation but was never flagged.
+  const unparseable = phones.filter((p) => !normalizePhone(p.phone).ok).length;
+  const invalidNumbers = unparseable + invalidFlagged;
 
-  const eligible = Math.max(0, phones.length - invalidNumbers);
+  const eligible = Math.max(0, phones.length - unparseable);
 
   const sampleRows = await prisma.customer.findMany({
     where: eligibleWhere,
@@ -65,7 +74,10 @@ export async function previewAudience(rules: RuleNode | null, sampleSize = SAMPL
   return {
     description: describeRules(rules),
     matching,
-    excluded: { optedOut, blocked, invalidNumbers, total: optedOut + blocked + invalidNumbers },
+    excluded: {
+      optedOut, blocked, invalidNumbers, notOnWhatsApp,
+      total: optedOut + blocked + invalidNumbers + notOnWhatsApp,
+    },
     eligible,
     sample: sampleRows.map((r) => ({
       id: r.id,

@@ -10,7 +10,12 @@ export const GET = handler(async ({ req }) => {
   const { page, pageSize, skip, take, q } = parsePaging(req);
   const url = new URL(req.url);
   const filter: AudienceFilter = { type: (url.searchParams.get('segment') as AudienceFilter['type']) ?? 'all', tags: url.searchParams.getAll('tag'), search: q };
-  const where = buildAudienceWhere(filter, url.searchParams.get('includeOptedOut') !== '1');
+  const base = buildAudienceWhere(filter, url.searchParams.get('includeOptedOut') !== '1');
+  // Optional reachability filter, e.g. ?eligibility=NOT_ON_WHATSAPP
+  const elig = url.searchParams.get('eligibility');
+  const where = elig && elig !== 'ALL'
+    ? { AND: [base, elig === 'OPTED_OUT' ? { optedOut: true } : { waEligibility: elig as never }] }
+    : base;
   const [items, total] = await Promise.all([
     prisma.customer.findMany({
       where, skip, take, orderBy: { lastContactAt: 'desc' },

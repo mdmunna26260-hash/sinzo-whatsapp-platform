@@ -453,3 +453,37 @@ by that token in the order's attribution blob (high confidence) or by a
 click-then-order match on the same phone within 72h (medium confidence).
 Orders that cannot be reliably tied to a campaign are left unattributed —
 revenue is never guessed.
+
+### WhatsApp eligibility
+
+Every contact carries a reachability status:
+
+| Status | Meaning | In campaigns |
+|---|---|---|
+| `WHATSAPP_ELIGIBLE` | provider confirmed the number is on WhatsApp | sent |
+| `UNKNOWN` | not checked yet, or the provider could not answer | sent (attempted) |
+| `NOT_ON_WHATSAPP` | provider confirmed there is no WhatsApp account | **excluded** |
+| `INVALID` | fails phone normalisation | **excluded** |
+| `OPTED_OUT` | consent withdrawn | **excluded** |
+
+`OPTED_OUT` is *derived* from `Customer.optedOut`, not stored in the enum
+column, so consent has exactly one source of truth and a later reachability
+check can never overwrite an opt-out.
+
+`UNKNOWN` is deliberately sendable: most providers cannot pre-verify every
+number, and skipping unchecked contacts would silently shrink the audience. A
+provider that fails or is offline yields `UNKNOWN`, never `NOT_ON_WHATSAPP` —
+wrongly flagging a real customer would exclude them from all future campaigns.
+
+Status is learned three ways:
+1. **Bulk check** — `POST /api/eligibility/check` (Customers → "Check WhatsApp"),
+   paced at ~350ms per number, skips contacts checked in the last 30 days.
+2. **Send outcome** — a successful send marks the number reachable; a provider
+   error such as "not-registered" marks it `NOT_ON_WHATSAPP`.
+3. **Import/sync** — numbers that fail normalisation never create a contact.
+
+The exclusion is enforced in the audience where-clause *and* again at send time
+in `materializeCampaign`, so a status change between preview and send is caught.
+
+Note: the Cloud API has no contact-verification endpoint, so it always returns
+`UNKNOWN` from a pre-check and only learns from real send results.
