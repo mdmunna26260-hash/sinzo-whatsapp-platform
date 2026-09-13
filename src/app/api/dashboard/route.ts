@@ -15,6 +15,7 @@ export const GET = handler(async () => {
     activeConversations, pendingConversations, humanConversations,
     newCustomersToday, totalCustomers, messagesToday, ordersToday, revenueToday,
     optedOut, products, recent, campaignsActive,
+    lastSync, websiteCustomers, previousCustomers, campaignOrders, campaignRevenueAgg,
   ] = await Promise.all([
     getStatus(),
     getSettings(),
@@ -34,11 +35,9 @@ export const GET = handler(async () => {
       include: { customer: { select: { name: true, phone: true } } },
     }),
     prisma.campaign.count({ where: { status: { in: ['RUNNING', 'SCHEDULED'] } } }),
-  ]);
-
-  const lastSync = await prisma.syncRun.findFirst({ orderBy: { startedAt: 'desc' } });
-
-  const [websiteCustomers, previousCustomers, campaignOrders, campaignRevenueAgg] = await Promise.all([
+    // Kept in the same wave: on a remote database every extra round trip costs
+    // a full RTT, so the dashboard must issue all of its reads concurrently.
+    prisma.syncRun.findFirst({ orderBy: { startedAt: 'desc' } }),
     prisma.customer.count({ where: { sourceSystem: { in: ['website', 'both'] } } }),
     prisma.customer.count({ where: { totalOrders: { gte: 1 } } }),
     prisma.campaignOrder.count(),

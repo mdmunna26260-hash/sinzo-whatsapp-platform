@@ -265,6 +265,14 @@ export class BaileysAdapter implements WhatsAppAdapter {
   }
 
   async send(payload: OutboundPayload): Promise<SendResult> {
+    // Baileys drops and re-establishes its socket periodically. Wait briefly
+    // for an in-flight reconnect instead of failing the job immediately.
+    if (!this.sock || this.state.status !== 'CONNECTED') {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline && (!this.sock || this.state.status !== 'CONNECTED')) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    }
     if (!this.sock || this.state.status !== 'CONNECTED') {
       return { ok: false, error: 'WhatsApp is not connected', retryable: true };
     }

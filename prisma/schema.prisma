@@ -1,6 +1,9 @@
 // SINZO WhatsApp Commerce & Marketing Platform - data model
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // "native" keeps Linux/Vercel working; "windows" lets the same repo be
+  // packaged for a Windows PC without regenerating on that machine.
+  binaryTargets = ["native", "windows"]
 }
 
 datasource db {

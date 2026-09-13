@@ -13,6 +13,9 @@ const securityHeaders = [
 ];
 
 const nextConfig = {
+  // Self-contained build for the Windows/VPS package (`STANDALONE=1 npm run build`).
+  // Left off by default: Vercel provides its own server wrapper.
+  ...(process.env.STANDALONE ? { output: 'standalone' } : {}),
   reactStrictMode: true,
   poweredByHeader: false,
   // Baileys + prisma must stay on the Node runtime, never bundled for edge.
