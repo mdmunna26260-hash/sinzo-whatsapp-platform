@@ -15,6 +15,8 @@ export default function ContactsPage() {
   const [uploading, setUploading] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [tags, setTags] = useState('');
+  const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const [consentSource, setConsentSource] = useState('');
   const history = useApi<any[]>('/api/contacts/import');
 
   const upload = async (file: File) => {
@@ -36,11 +38,17 @@ export default function ContactsPage() {
     try {
       const r = await api<{ imported: number; updated: number; total: number }>(`/api/contacts/import/${preview.importId}/commit`, {
         method: 'POST',
-        body: JSON.stringify({ defaultTags: tags.split(',').map((t) => t.trim()).filter(Boolean) }),
+        body: JSON.stringify({
+          defaultTags: tags.split(',').map((t) => t.trim()).filter(Boolean),
+          consentConfirmed,
+          consentSource,
+        }),
       });
       push({ kind: 'success', title: 'Contacts imported', msg: `${r.imported} new · ${r.updated} updated. No messages were sent.` });
       setPreview(null);
       setTags('');
+      setConsentConfirmed(false);
+      setConsentSource('');
       history.reload();
     } catch (e) {
       push({ kind: 'error', title: 'Import failed', msg: e instanceof Error ? e.message : '' });
@@ -115,6 +123,15 @@ export default function ContactsPage() {
             <div className="field mb-2" style={{ maxWidth: 340 }}>
               <label className="label">Apply tags to all imported contacts</label>
               <input className="input" placeholder="e.g. Baggy Interested, Eid Campaign" value={tags} onChange={(e) => setTags(e.target.value)} />
+            </div>
+
+            <div className="field mb-2">
+              <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input type="checkbox" checked={consentConfirmed} onChange={(e) => setConsentConfirmed(e.target.checked)} />
+                <span>I confirm these contacts explicitly opted in to receive marketing messages on WhatsApp. Importing a number alone is not consent.</span>
+              </label>
+              {consentConfirmed && <input className="input mt-1" style={{ maxWidth: 420 }} placeholder="Consent source / evidence (e.g. website signup form)" value={consentSource} onChange={(e) => setConsentSource(e.target.value)} />}
+              {!consentConfirmed && <div className="small muted mt-1">Contacts will be added to the CRM, but not eligible for marketing broadcasts.</div>}
             </div>
 
             <div className="row" style={{ gap: 8 }}>

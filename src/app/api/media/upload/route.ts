@@ -9,6 +9,9 @@ export const maxDuration = 120;
 export async function POST(req: Request) {
   try {
     const user = await requireRole('OWNER', 'ADMIN');
+    const contentLength = Number(req.headers.get('content-length') ?? 0);
+    // Largest supported file is 100 MiB; allow modest multipart framing overhead.
+    if (contentLength > 101 * 1024 * 1024) return fail('Upload request too large', 413);
     const form = await req.formData();
     const file = form.get('file');
     if (!(file instanceof File)) return fail('No file uploaded', 422);

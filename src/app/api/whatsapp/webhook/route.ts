@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { tryDecrypt } from '@/lib/crypto';
@@ -24,9 +25,22 @@ export async function GET(req: Request) {
 
 /** Inbound messages + delivery receipts from the official API. */
 export async function POST(req: Request) {
+  const appSecret = process.env.WA_CLOUD_APP_SECRET;
+  if (!appSecret) {
+    log.error('WA_CLOUD_APP_SECRET is not configured; refusing webhook request');
+    return NextResponse.json({ received: false, error: 'Webhook is not configured' }, { status: 503 });
+  }
+  const rawBody = await req.text();
+  const signature = req.headers.get('x-hub-signature-256') ?? '';
+  const expected = `sha256=${createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
+  const actualBytes = Buffer.from(signature);
+  const expectedBytes = Buffer.from(expected);
+  if (actualBytes.length !== expectedBytes.length || !timingSafeEqual(actualBytes, expectedBytes)) {
+    return NextResponse.json({ received: false, error: 'Invalid signature' }, { status: 401 });
+  }
   try {
     await bootstrap();
-    const payload = await req.json();
+    const payload = JSON.parse(rawBody);
     for (const entry of payload?.entry ?? []) {
       for (const change of entry?.changes ?? []) {
         const value = change?.value;
