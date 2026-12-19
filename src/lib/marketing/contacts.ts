@@ -59,6 +59,7 @@ export async function parseContactFile(buffer: Buffer, filename: string): Promis
 
   const matrix = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, defval: '', blankrows: false });
   if (!matrix.length) throw new Error('File is empty');
+  if (matrix.length > 50_001) throw new Error('File has more than 50,000 contact rows. Split it into smaller files.');
 
   const headers = (matrix[0] ?? []).map((h) => String(h ?? ''));
   const map = mapHeaders(headers);
@@ -149,7 +150,13 @@ export async function parseContactFile(buffer: Buffer, filename: string): Promis
  * Commit a previewed import. Importing NEVER triggers any message send —
  * campaigns are a separate, explicitly-confirmed action.
  */
-export async function commitImport(importId: string, defaultTags: string[] = []) {
+export async function commitImport(
+  importId: string,
+  options: { defaultTags?: string[]; consentConfirmed?: boolean; consentSource?: string } = {},
+) {
+  const defaultTags = options.defaultTags ?? [];
+  const consentConfirmed = options.consentConfirmed === true;
+  const consentSource = options.consentSource?.trim().slice(0, 200) || 'bulk-import-confirmation';
   const record = await prisma.contactImport.findUniqueOrThrow({ where: { id: importId } });
   if (record.status === 'COMMITTED') throw new Error('This import has already been committed');
 
@@ -172,6 +179,9 @@ export async function commitImport(importId: string, defaultTags: string[] = [])
           email: existing.email ?? r.email,
           country: existing.country ?? r.country ?? 'BD',
           customFields: customFields ? ({ ...(existing.customFields as object ?? {}), ...customFields } as object) : existing.customFields ?? undefined,
+          ...(consentConfirmed && !existing.optedOut && !existing.marketingConsent
+            ? { marketingConsent: true, consentSource: `${consentSource}:import:${record.filename}` }
+            : {}),
         },
       });
       for (const t of [...r.tags, ...defaultTags]) await addTag(existing.id, t);
@@ -185,9 +195,10 @@ export async function commitImport(importId: string, defaultTags: string[] = [])
           country: r.country ?? 'BD',
           source: 'import',
           customFields: customFields as object | undefined,
-          // Consent is recorded by the admin as part of the import, not assumed by us.
-          marketingConsent: true,
-          consentSource: `import:${record.filename}`,
+          // Importing a phone number is not consent. Only record marketing consent
+          // when an authorized admin explicitly attests to its provenance.
+          marketingConsent: consentConfirmed,
+          consentSource: consentConfirmed ? `${consentSource}:import:${record.filename}` : null,
         },
       });
       for (const t of [...r.tags, ...defaultTags]) await addTag(created.id, t);

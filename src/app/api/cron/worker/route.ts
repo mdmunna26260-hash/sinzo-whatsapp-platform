@@ -13,18 +13,18 @@ export const maxDuration = 60;
  * process, so Vercel Cron invokes this route every minute and we drain the queue
  * for a bounded slice of time.
  *
- * Caveat: cron granularity is 1 minute, so campaign sends are batched per minute
- * rather than smoothly paced, and Hobby plans are limited to daily crons.
- * The VPS deployment remains the recommended target — see DEPLOYMENT.md.
+ * Campaign sends are still paced by the queue worker. The configured per-minute
+ * Vercel schedule requires a plan that supports minute-level cron; the VPS
+ * deployment remains the recommended target — see DEPLOYMENT.md.
  */
 export async function GET(req: Request) {
-  // Vercel Cron signs its requests; reject anything else when the secret is set.
+  // Never expose a queue-draining endpoint without a secret in production.
   const secret = process.env.CRON_SECRET;
-  if (secret) {
-    const auth = req.headers.get('authorization');
-    if (auth !== `Bearer ${secret}`) {
-      return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-    }
+  if (process.env.NODE_ENV === 'production' && !secret) {
+    return NextResponse.json({ ok: false, error: 'Cron is not configured' }, { status: 503 });
+  }
+  if (secret && req.headers.get('authorization') !== `Bearer ${secret}`) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
   const startedAt = Date.now();

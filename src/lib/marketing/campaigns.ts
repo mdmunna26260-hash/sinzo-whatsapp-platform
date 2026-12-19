@@ -100,6 +100,7 @@ export async function productVars(productId: string | null): Promise<RenderVars>
 export interface SafetyCheck {
   audience: number;
   excludedOptedOut: number;
+  excludedNoConsent: number;
   excludedNotOnWhatsApp: number;
   excludedRecentlyMessaged: number;
   finalRecipients: number;
@@ -118,16 +119,27 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
 
   // Use the same where-clause the send will use, so the numbers shown to the
   // admin match what is actually enqueued.
-  const audienceWhere = campaignRules
+  const baseAudienceWhere = campaignRules
     ? compileAudience(campaignRules, { excludeOptedOut: campaign.excludeOptedOut })
     : buildAudienceWhere(filter, campaign.excludeOptedOut);
+  const consentRequired = campaign.type === 'MARKETING';
+  const audienceWhere = consentRequired
+    ? { AND: [baseAudienceWhere, { marketingConsent: true }] }
+    : baseAudienceWhere;
 
-  const counts = campaignRules
+  let counts = campaignRules
     ? await (async () => {
         const p = await previewAudience(campaignRules, 0);
         return { included: p.eligible, excluded: p.excluded.total };
       })()
     : await countAudience(filter, campaign.excludeOptedOut);
+
+  const excludedNoConsent = consentRequired
+    ? await prisma.customer.count({ where: { AND: [baseAudienceWhere, { marketingConsent: false }] } })
+    : 0;
+  if (consentRequired) {
+    counts = { ...counts, included: Math.max(0, counts.included - excludedNoConsent) };
+  }
 
   // Numbers the provider confirmed are not reachable on WhatsApp.
   const excludedNotOnWhatsApp = await prisma.customer.count({
@@ -173,6 +185,7 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
   return {
     audience: counts.included + counts.excluded,
     excludedOptedOut: counts.excluded,
+    excludedNoConsent,
     excludedNotOnWhatsApp,
     excludedRecentlyMessaged,
     finalRecipients,
@@ -196,13 +209,18 @@ export async function materializeCampaign(campaignId: string): Promise<{ queued:
   // Prefer the website-connected rule tree; fall back to the legacy flat filter
   // so campaigns created before this upgrade keep working unchanged.
   const rules = (campaign.audienceRules ?? null) as RuleNode | null;
-  const where = rules
+  const baseWhere = rules
     ? compileAudience(rules, { excludeOptedOut: campaign.excludeOptedOut })
     : buildAudienceWhere((campaign.audienceFilter ?? {}) as AudienceFilter, campaign.excludeOptedOut);
+  // Marketing broadcasts require explicit recorded consent, regardless of the
+  // audience definition or the opted-out exclusion toggle.
+  const where = campaign.type === 'MARKETING'
+    ? { AND: [baseWhere, { marketingConsent: true }, { optedOut: false }] }
+    : baseWhere;
 
   const recipients = await prisma.customer.findMany({
     where,
-    select: { id: true, phone: true, name: true, optedOut: true, waEligibility: true },
+    select: { id: true, phone: true, name: true, optedOut: true, marketingConsent: true, waEligibility: true },
   });
 
   const pVars = await productVars(campaign.productId);
@@ -215,7 +233,7 @@ export async function materializeCampaign(campaignId: string): Promise<{ queued:
 
   for (const [i, c] of recipients.entries()) {
     // Final guards at send time — status may have changed since planning.
-    if (campaign.excludeOptedOut && c.optedOut) {
+    if ((campaign.excludeOptedOut && c.optedOut) || (campaign.type === 'MARKETING' && (!c.marketingConsent || c.optedOut))) {
       skipped++;
       continue;
     }

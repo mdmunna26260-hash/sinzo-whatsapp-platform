@@ -23,7 +23,7 @@
   "dependencies": {
     "@hapi/boom": "^10.0.1",
     "@prisma/client": "^6.3.1",
-    "@whiskeysockets/baileys": "^6.7.18",
+    "@whiskeysockets/baileys": "^6.7.22",
     "dotenv": "^16.4.7",
     "eslint-config-next": "^15.5.25",
     "jose": "^5.9.6",

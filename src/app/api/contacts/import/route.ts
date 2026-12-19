@@ -13,10 +13,11 @@ export const maxDuration = 120;
 export async function POST(req: Request) {
   try {
     const user = await requireRole('OWNER', 'ADMIN');
+    if (Number(req.headers.get('content-length') ?? 0) > 11 * 1024 * 1024) return fail('Upload request too large (max 10MB file)', 413);
     const form = await req.formData();
     const file = form.get('file');
     if (!(file instanceof File)) return fail('No file uploaded', 422);
-    if (file.size > 10 * 1024 * 1024) return fail('File too large (max 10MB)', 422);
+    if (file.size > 10 * 1024 * 1024) return fail('File too large (max 10MB)', 413);
     if (!/\.(csv|xlsx|xls)$/i.test(file.name)) return fail('Only CSV and Excel (.xlsx) files are supported', 422);
 
     const buffer = Buffer.from(await file.arrayBuffer());

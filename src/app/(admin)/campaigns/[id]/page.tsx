@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { api, bdt, Confirm, ErrorState, fullDate, Skeleton, STATUS_BADGE, timeAgo, useApi, useToast } from '@/components/ui';
 
 interface Safety {
-  audience: number; excludedOptedOut: number; excludedRecentlyMessaged: number; finalRecipients: number;
+  audience: number; excludedOptedOut: number; excludedNoConsent: number; excludedRecentlyMessaged: number; finalRecipients: number;
   mediaCount: number; scheduledAt: string | null; timezone: string; warnings: string[]; canLaunch: boolean;
 }
 
@@ -70,6 +70,7 @@ export default function CampaignDetail({ params }: { params: Promise<{ id: strin
             <div className="grid grid-4 mb-2" style={{ gap: 12 }}>
               <SafetyStat label="Audience" value={safety.data.audience} />
               <SafetyStat label="Excluded (opted out)" value={safety.data.excludedOptedOut} accent="amber" />
+              <SafetyStat label="Excluded (no marketing consent)" value={safety.data.excludedNoConsent} accent="amber" />
               <SafetyStat label="Excluded (recently messaged)" value={safety.data.excludedRecentlyMessaged} accent="amber" />
               <SafetyStat label="Final recipients" value={safety.data.finalRecipients} accent="green" />
             </div>

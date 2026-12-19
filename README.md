@@ -24,7 +24,7 @@ database — nothing is hardcoded and nothing is invented.
 - Human handover: any conversation flips to `HUMAN` mode and the bot goes silent there
 
 **Marketing**
-- CSV/XLSX contact import with normalization (BD numbers → E.164), validation, dedup and a preview summary before anything is written — importing never sends a message
+- CSV/XLSX contact import with normalization (BD numbers → E.164), validation, dedup and a preview summary before anything is written — importing never sends a message; marketing consent must be explicitly attested and unconsented contacts are excluded from marketing broadcasts
 - Permanent contact database with tags, segments and interest tracking
 - Campaign builder: text / image / video / link, `{{variables}}` with safe fallbacks, WhatsApp-style live preview
 - Scheduling in Asia/Dhaka with recurrence safeguards and a minimum gap per contact
@@ -123,3 +123,8 @@ bulk messages or to work around WhatsApp's limits or bans.
 
 See **DEPLOYMENT.md** for VPS setup, systemd units, Nginx/TLS, Cloud API webhooks,
 backups and troubleshooting.
+
+For Vercel deployments, set `CRON_SECRET` and `WA_CLOUD_APP_SECRET` (Meta App Secret).
+The configured queue cron runs every minute and therefore requires a Vercel plan that
+supports per-minute schedules; otherwise use the VPS worker. Cloud API webhook POSTs
+are HMAC-verified and rejected until `WA_CLOUD_APP_SECRET` is configured.
