@@ -1,6 +1,7 @@
 'use client';
 import { use, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { api, bdt, Confirm, ErrorState, fullDate, Skeleton, STATUS_BADGE, timeAgo, useApi, useToast } from '@/components/ui';
 
 interface Safety {
@@ -10,11 +11,23 @@ interface Safety {
 
 export default function CampaignDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const router = useRouter();
   const { push } = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmLaunch, setConfirmLaunch] = useState(false);
   const campaign = useApi<any>(`/api/campaigns/${id}`, { interval: 8000 });
   const safety = useApi<Safety>(`/api/campaigns/${id}/safety`, { deps: [campaign.data?.status] });
+
+  const duplicate = async () => {
+    setBusy('duplicate');
+    try {
+      const copy = await api<{ id: string }>(`/api/campaigns/${id}/duplicate`, { method: 'POST', body: JSON.stringify({}) });
+      push({ kind: 'success', title: 'Draft copied', msg: 'Review the audience and schedule before sending.' });
+      router.push(`/campaigns/${copy.id}`);
+    } catch (e) {
+      push({ kind: 'error', title: 'Could not duplicate campaign', msg: e instanceof Error ? e.message : '' });
+    } finally { setBusy(null); }
+  };
 
   const act = async (action: 'launch' | 'pause' | 'resume' | 'cancel') => {
     setBusy(action);
@@ -51,6 +64,8 @@ export default function CampaignDetail({ params }: { params: Promise<{ id: strin
         </div>
         <div className="row wrap" style={{ gap: 8 }}>
           <Link className="btn btn-ghost" href="/campaigns">Back</Link>
+          {c.status !== 'DRAFT' && <a className="btn" href={`/api/campaigns/${id}/report`}>Export report CSV</a>}
+          <button className="btn" onClick={duplicate} disabled={!!busy}>Duplicate</button>
           {['DRAFT', 'SCHEDULED'].includes(c.status) && (
             <button className="btn btn-primary" onClick={() => setConfirmLaunch(true)} disabled={!!busy || !safety.data?.canLaunch}>
               {c.scheduledAt && new Date(c.scheduledAt) > new Date() ? 'Confirm schedule' : 'Send campaign'}
