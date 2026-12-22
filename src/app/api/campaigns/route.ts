@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { handler, ok, parsePaging } from '@/lib/server/api';
+import { handler, ok, fail, parsePaging } from '@/lib/server/api';
 import { getDefaultAccount } from '@/lib/whatsapp/manager';
 import { countAudience, type AudienceFilter } from '@/lib/marketing/segments';
 import { previewAudience } from '@/lib/marketing/audience';
@@ -22,6 +22,7 @@ export const GET = handler(async ({ req }) => {
 
 const schema = z.object({
   name: z.string().min(2).max(120),
+  accountId: z.string().optional(),
   type: z.enum(['MARKETING', 'TRANSACTIONAL']).default('MARKETING'),
   bodyText: z.string().min(1).max(4000),
   productId: z.string().optional().nullable(),
@@ -43,7 +44,10 @@ const schema = z.object({
 });
 
 export const POST = handler(async ({ body, user, ip }) => {
-  const account = await getDefaultAccount();
+  const account = body.accountId
+    ? await prisma.whatsAppAccount.findFirst({ where: { id: body.accountId, isActive: true } })
+    : await getDefaultAccount();
+  if (!account) return fail('WhatsApp account not found or inactive', 404);
 
   // Resolve the audience: an explicit rule tree wins, then a saved audience,
   // then the legacy flat filter.

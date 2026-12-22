@@ -16,7 +16,7 @@ database — nothing is hardcoded and nothing is invented.
 - Device linking by QR (Baileys) **or** the official Meta Cloud API — same behaviour either way
 - Encrypted, persistent sessions with automatic reconnect and backoff
 - Intent detection for Bangla (`দাম কত`), Banglish (`ei pant tar dam koto`), English and mixed text — rule + fuzzy, works with **no API key**
-- Optional LLM assist for low-confidence messages only; it can call internal services but can never state a fact the database did not provide
+- Optional Gemini-assisted replies: the bot first builds a deterministic answer from verified catalog/order/settings data, then Gemini may rephrase it; numeric/URL anchors are checked and any failure falls back to the original reply
 - Product replies with image, price, compare-at price, colors and **only in-stock sizes**
 - **Product-specific size chart images**, not one generic chart
 - Size recommendation from height/weight that **never recommends an unavailable size** — it names the ideal size, says it is unavailable, and lists what is actually in stock

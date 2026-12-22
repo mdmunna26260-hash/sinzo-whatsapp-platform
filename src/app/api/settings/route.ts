@@ -24,6 +24,7 @@ const schema = z.object({
   botEnabled: z.boolean().optional(),
   autoReplyEnabled: z.boolean().optional(),
   aiEnabled: z.boolean().optional(),
+  aiReplyEnabled: z.boolean().optional(),
   messageDelayMs: z.number().int().min(0).max(10000).optional(),
   businessHoursEnabled: z.boolean().optional(),
   businessHoursStart: z.string().regex(/^\d{2}:\d{2}$/).optional(),

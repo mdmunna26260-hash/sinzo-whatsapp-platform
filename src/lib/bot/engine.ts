@@ -4,7 +4,7 @@ import { idempotencyKey } from '../crypto';
 import type { InboundMessage } from '../whatsapp/types';
 import { findBestProduct, getProductById, searchProducts } from '../products/service';
 import { detectIntent, LOW_CONFIDENCE, type Intent, type IntentResult } from './intent';
-import { aiConfigured, classifyWithAi } from './ai';
+import { aiConfigured, classifyWithAi, rewriteGroundedReply } from './ai';
 import {
   addTag,
   getOrCreateConversation,
@@ -147,7 +147,22 @@ export async function handleInboundMessage(msg: InboundMessage): Promise<void> {
     });
 
     if (replies.length) {
-      await queueReply(conversation.id, customer.id, msg.accountId, customer.phone, replies, detection.intent);
+      let finalReplies = replies;
+      if (settings.aiReplyEnabled && aiConfigured()) {
+        try {
+          const recent = await getRecentMessages(conversation.id, 6);
+          finalReplies = await Promise.all(replies.map(async (reply) => {
+            if (!reply.text || reply.mediaUrl) return reply;
+            return {
+              ...reply,
+              text: await rewriteGroundedReply(text, reply.text, recent.map((r) => ({ direction: r.direction, body: r.body }))),
+            };
+          }));
+        } catch (e) {
+          await logError('bot-engine.aiReply', e, { conversationId: conversation.id });
+        }
+      }
+      await queueReply(conversation.id, customer.id, msg.accountId, customer.phone, finalReplies, detection.intent);
     }
   } catch (e) {
     await logError('bot-engine.inbound', e, { from: msg.from, id: msg.providerMessageId });

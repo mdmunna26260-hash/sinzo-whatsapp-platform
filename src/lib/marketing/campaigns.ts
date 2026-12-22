@@ -5,6 +5,7 @@ import { idempotencyKey } from '../crypto';
 import { getAvailability, sortSizes } from '../products/service';
 import { enqueueOutbound } from './queue';
 import { buildAudienceWhere, countAudience, type AudienceFilter } from './segments';
+import { campaignTransportWarning } from './campaign-policy';
 import { compileAudience, type RuleNode } from './rules';
 import { previewAudience } from './audience';
 import { createTrackedLink, campaignRevenue } from './attribution';
@@ -113,7 +114,7 @@ export interface SafetyCheck {
 
 /** Pre-launch review shown to the admin before any message is queued. */
 export async function campaignSafetyCheck(campaignId: string): Promise<SafetyCheck> {
-  const campaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignId }, include: { media: true, product: true } });
+  const campaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignId }, include: { media: true, product: true, account: { select: { provider: true } } } });
   const filter = (campaign.audienceFilter ?? {}) as AudienceFilter;
   const campaignRules = (campaign.audienceRules ?? null) as RuleNode | null;
 
@@ -168,6 +169,8 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
   }
 
   const warnings: string[] = [];
+  const transportWarning = campaignTransportWarning(campaign.type, campaign.account.provider);
+  if (transportWarning) warnings.push(transportWarning);
   if (!campaign.bodyText.trim()) warnings.push('Campaign message is empty.');
   if (counts.included === 0) warnings.push('No recipients match this audience.');
   if (!campaign.excludeOptedOut) warnings.push('Opted-out contacts are NOT excluded — this is not recommended and may violate policy.');
@@ -193,7 +196,7 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
     scheduledAt: campaign.scheduledAt,
     timezone: campaign.timezone,
     warnings,
-    canLaunch: finalRecipients > 0 && !!campaign.bodyText.trim(),
+    canLaunch: finalRecipients > 0 && !!campaign.bodyText.trim() && !transportWarning,
   };
 }
 
@@ -204,7 +207,9 @@ export async function campaignSafetyCheck(campaignId: string): Promise<SafetyChe
  * queue. Bulk sending is never done inline from a web request.
  */
 export async function materializeCampaign(campaignId: string): Promise<{ queued: number; skipped: number }> {
-  const campaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignId }, include: { media: true } });
+  const campaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignId }, include: { media: true, account: { select: { provider: true } } } });
+  const transportWarning = campaignTransportWarning(campaign.type, campaign.account.provider);
+  if (transportWarning) throw new Error(transportWarning);
 
   // Prefer the website-connected rule tree; fall back to the legacy flat filter
   // so campaigns created before this upgrade keep working unchanged.
@@ -327,8 +332,10 @@ export async function materializeCampaign(campaignId: string): Promise<{ queued:
 }
 
 export async function launchCampaign(campaignId: string) {
-  const campaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignId } });
+  const campaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignId }, include: { account: { select: { provider: true } } } });
   if (!['DRAFT', 'SCHEDULED', 'PAUSED'].includes(campaign.status)) throw new Error(`Cannot launch a campaign in ${campaign.status} state`);
+  const transportWarning = campaignTransportWarning(campaign.type, campaign.account.provider);
+  if (transportWarning) throw new Error(transportWarning);
 
   if (campaign.scheduledAt && campaign.scheduledAt > new Date()) {
     await prisma.campaign.update({ where: { id: campaignId }, data: { status: CampaignStatus.SCHEDULED } });

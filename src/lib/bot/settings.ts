@@ -16,6 +16,7 @@ export interface BotSettings {
   returnPolicy: string;
   storeUrl: string;
   aiEnabled: boolean;
+  aiReplyEnabled: boolean;
   handoverKeywordsExtra: string;
   maxOutboundPerMinute: number;
 }
@@ -37,6 +38,7 @@ export const DEFAULT_SETTINGS: BotSettings = {
   returnPolicy: '7-day easy return',
   storeUrl: 'https://sinzooffcial.com',
   aiEnabled: false,
+  aiReplyEnabled: false,
   handoverKeywordsExtra: '',
   maxOutboundPerMinute: 15,
 };

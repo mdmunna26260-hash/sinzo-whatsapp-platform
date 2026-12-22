@@ -1,6 +1,7 @@
 import { env } from '../env';
 import { logError, scoped } from '../logger';
 import type { Intent } from './intent';
+import { isGroundedRewrite } from './ai-grounding';
 
 const log = scoped('ai');
 
@@ -46,6 +47,52 @@ function modelFor(provider: string, configured: string): string {
 export function aiConfigured(): boolean {
   const e = env();
   return e.AI_PROVIDER !== 'none' && !!e.AI_API_KEY;
+}
+
+/**
+ * Rephrase a deterministic reply with Gemini without letting it invent business
+ * facts. The original response remains the fallback and source of truth.
+ */
+export async function rewriteGroundedReply(
+  customerText: string,
+  groundedReply: string,
+  recentMessages: { direction: string; body: string | null }[] = [],
+): Promise<string> {
+  const e = env();
+  if (e.AI_PROVIDER !== 'gemini' || !e.AI_API_KEY || !groundedReply.trim()) return groundedReply;
+  const model = modelFor('gemini', e.AI_MODEL);
+  const history = recentMessages.slice(-4).map((m) => `${m.direction === 'INBOUND' ? 'Customer' : 'SINZO'}: ${(m.body ?? '').slice(0, 180)}`).join('\n');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetchWithRetry(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'x-goog-api-key': e.AI_API_KEY, 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: `You are SINZO's friendly WhatsApp reply writer. Rewrite the supplied approved reply in the customer's language/style (Bangla, Banglish, or English). Use only facts in the supplied approved reply. Do not add prices, discounts, stock, delivery promises, policies, URLs, sizes, or other claims. Preserve every number, currency amount, product URL, and product name exactly. Keep it concise (1-3 sentences). Return only the rewritten reply, no quotes or explanation.` }] },
+          contents: [{ role: 'user', parts: [{ text: `${history ? `Recent conversation:\n${history}\n\n` : ''}Customer's latest message:\n${customerText.slice(0, 500)}\n\nApproved reply to rewrite (the source of truth):\n${groundedReply.slice(0, 1800)}` }] }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 250 },
+        }),
+      },
+    );
+    if (!res.ok) throw new Error(`Gemini reply ${res.status}`);
+    const json: any = await res.json();
+    const parts = json.candidates?.[0]?.content?.parts;
+    const candidate = Array.isArray(parts) ? parts.map((p: any) => p?.text ?? '').join('').trim() : '';
+    if (!isGroundedRewrite(groundedReply, candidate)) {
+      log.warn('Gemini reply rejected because it changed or added factual anchors');
+      return groundedReply;
+    }
+    return candidate;
+  } catch (err) {
+    await logError('ai.reply', err, { provider: e.AI_PROVIDER });
+    return groundedReply;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function classifyWithAi(
