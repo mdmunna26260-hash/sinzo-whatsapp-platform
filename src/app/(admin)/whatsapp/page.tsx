@@ -1,9 +1,9 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, Confirm, ErrorState, fullDate, Modal, Skeleton, STATUS_BADGE, timeAgo, useApi, useToast } from '@/components/ui';
 
 interface Status {
-  accountId: string; label: string; provider: string; status: string;
+  accountId: string; label: string; isDefault: boolean; provider: string; status: string;
   phoneNumber: string | null; displayName: string | null; deviceName: string | null; platform: string | null;
   lastConnectedAt: string | null; lastDisconnectAt: string | null; lastError: string | null;
   hasSession: boolean; sessionKeys: number; qr: string | null; qrExpiresAt: string | null;
@@ -11,8 +11,16 @@ interface Status {
 
 export default function WhatsAppPage() {
   const { push } = useToast();
+  const accounts = useApi<Status[]>('/api/whatsapp/accounts', { interval: 10000 });
+  const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (!selectedAccountId && accounts.data?.length) {
+      setSelectedAccountId(accounts.data.find((a) => a.isDefault)?.accountId ?? accounts.data[0].accountId);
+    }
+  }, [accounts.data, selectedAccountId]);
   // Poll faster while a QR is pending so the code refreshes before it expires.
-  const { data, loading, error, reload } = useApi<Status>('/api/whatsapp/status', { interval: 3000 });
+  const statusUrl = selectedAccountId ? `/api/whatsapp/status?accountId=${encodeURIComponent(selectedAccountId)}` : '/api/whatsapp/status';
+  const { data, loading, error, reload } = useApi<Status>(statusUrl, { interval: 3000, deps: [selectedAccountId] });
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
@@ -20,7 +28,7 @@ export default function WhatsAppPage() {
   const act = async (action: 'connect' | 'reconnect' | 'logout') => {
     setBusy(action);
     try {
-      await api(`/api/whatsapp/${action}`, { method: 'POST', body: JSON.stringify({}) });
+      await api(`/api/whatsapp/${action}`, { method: 'POST', body: JSON.stringify({ accountId: selectedAccountId }) });
       push({ kind: 'success', title: action === 'logout' ? 'Device unlinked' : 'Session initializing', msg: action === 'logout' ? 'Session credentials were removed.' : 'Scan the QR code if one appears.' });
       await reload(true);
     } catch (e) {
@@ -28,6 +36,30 @@ export default function WhatsAppPage() {
     } finally {
       setBusy(null);
       setConfirmLogout(false);
+    }
+  };
+
+  const addQrAccount = async () => {
+    const label = window.prompt('Name this WhatsApp account (e.g. Sales, Support):')?.trim();
+    if (!label) return;
+    try {
+      const created = await api<{ accountId: string }>('/api/whatsapp/accounts', { method: 'POST', body: JSON.stringify({ label }) });
+      setSelectedAccountId(created.accountId);
+      await accounts.reload(true);
+      push({ kind: 'success', title: 'QR account added', msg: 'Connect it by scanning its own QR code.' });
+    } catch (e) {
+      push({ kind: 'error', title: 'Could not add account', msg: e instanceof Error ? e.message : '' });
+    }
+  };
+
+  const makeDefault = async () => {
+    if (!selectedAccountId) return;
+    try {
+      await api(`/api/whatsapp/accounts/${selectedAccountId}/default`, { method: 'POST', body: JSON.stringify({}) });
+      await accounts.reload(true);
+      push({ kind: 'success', title: 'Default account updated' });
+    } catch (e) {
+      push({ kind: 'error', title: 'Could not set default', msg: e instanceof Error ? e.message : '' });
     }
   };
 
@@ -39,6 +71,19 @@ export default function WhatsAppPage() {
 
   return (
     <div className="content">
+      <div className="card mb-2">
+        <div className="card-head">
+          <div className="card-title">WhatsApp accounts</div>
+          <button className="btn btn-sm btn-primary" onClick={addQrAccount}>Add QR-linked account</button>
+        </div>
+        <div className="card-body row wrap" style={{ gap: 10 }}>
+          <select className="select" style={{ maxWidth: 420 }} value={selectedAccountId ?? ''} onChange={(e) => setSelectedAccountId(e.target.value)}>
+            {(accounts.data ?? []).map((account) => <option key={account.accountId} value={account.accountId}>{account.label}{account.phoneNumber ? ` · +${account.phoneNumber}` : ''}{account.isDefault ? ' · Default' : ''}</option>)}
+          </select>
+          {data && !data.isDefault && <button className="btn btn-sm" onClick={makeDefault}>Make default</button>}
+          <span className="xs muted">Each QR-linked account needs its own phone number and separate QR scan.</span>
+        </div>
+      </div>
       <div className="grid grid-2">
         <div className="card">
           <div className="card-head">
@@ -116,7 +161,7 @@ export default function WhatsAppPage() {
         message="This deletes the stored session credentials. The bot stops sending and receiving until a new device is linked by scanning a QR code."
         onConfirm={() => act('logout')} onCancel={() => setConfirmLogout(false)} />
 
-      <CloudModal open={cloudOpen} onClose={() => setCloudOpen(false)} onSaved={reload} />
+      <CloudModal open={cloudOpen} accountId={selectedAccountId} onClose={() => setCloudOpen(false)} onSaved={reload} />
     </div>
   );
 }
@@ -130,14 +175,14 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-function CloudModal({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
+function CloudModal({ open, accountId, onClose, onSaved }: { open: boolean; accountId?: string; onClose: () => void; onSaved: () => void }) {
   const { push } = useToast();
   const [form, setForm] = useState({ phoneNumberId: '', wabaId: '', accessToken: '', verifyToken: '' });
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      await api('/api/whatsapp/cloud', { method: 'POST', body: JSON.stringify(form) });
+      await api('/api/whatsapp/cloud', { method: 'POST', body: JSON.stringify({ ...form, accountId }) });
       push({ kind: 'success', title: 'Cloud API configured', msg: 'Credentials stored encrypted; verifying connection.' });
       onSaved();
       onClose();

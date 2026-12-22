@@ -38,6 +38,26 @@ function broadcast(event: AdapterEvent) {
   }
 }
 
+export async function listAccounts() {
+  await getDefaultAccount();
+  const accounts = await prisma.whatsAppAccount.findMany({ where: { isActive: true }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }] });
+  return Promise.all(accounts.map((account: { id: string }) => getStatus(account.id)));
+}
+
+export async function createQrAccount(label: string) {
+  const activeCount = await prisma.whatsAppAccount.count({ where: { isActive: true } });
+  return prisma.whatsAppAccount.create({
+    data: { label: label.trim(), provider: 'BAILEYS', isDefault: activeCount === 0, isActive: true },
+  });
+}
+
+export async function setDefaultAccount(accountId: string) {
+  await prisma.$transaction([
+    prisma.whatsAppAccount.updateMany({ where: { isDefault: true }, data: { isDefault: false } }),
+    prisma.whatsAppAccount.update({ where: { id: accountId }, data: { isDefault: true, isActive: true } }),
+  ]);
+}
+
 export async function getDefaultAccount() {
   let account = await prisma.whatsAppAccount.findFirst({ where: { isDefault: true, isActive: true } });
   account ??= await prisma.whatsAppAccount.findFirst({ where: { isActive: true }, orderBy: { createdAt: 'asc' } });
@@ -131,6 +151,7 @@ export async function getStatus(accountId?: string) {
   return {
     accountId: account.id,
     label: account.label,
+    isDefault: account.isDefault,
     provider: account.provider,
     status: live?.status ?? account.status,
     phoneNumber: live?.phoneNumber ?? account.phoneNumber,

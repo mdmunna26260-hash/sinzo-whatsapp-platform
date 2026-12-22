@@ -14,13 +14,13 @@ export default function SettingsPage() {
   const save = async () => {
     setBusy(true);
     try {
-      const { botEnabled, autoReplyEnabled, aiEnabled, messageDelayMs, businessHoursEnabled, businessHoursStart,
+      const { botEnabled, autoReplyEnabled, aiEnabled, aiReplyEnabled, messageDelayMs, businessHoursEnabled, businessHoursStart,
         businessHoursEnd, timezone, awayMessage, deliveryInsideDhaka, deliveryOutsideDhaka, freeDeliveryOver,
         paymentMethods, returnPolicy, storeUrl, maxOutboundPerMinute } = form;
       await api('/api/settings', {
         method: 'PATCH',
         body: JSON.stringify({
-          botEnabled, autoReplyEnabled, aiEnabled, messageDelayMs: Number(messageDelayMs),
+          botEnabled, autoReplyEnabled, aiEnabled, aiReplyEnabled, messageDelayMs: Number(messageDelayMs),
           businessHoursEnabled, businessHoursStart, businessHoursEnd, timezone, awayMessage,
           deliveryInsideDhaka: Number(deliveryInsideDhaka), deliveryOutsideDhaka: Number(deliveryOutsideDhaka),
           freeDeliveryOver: Number(freeDeliveryOver), paymentMethods, returnPolicy, storeUrl,
@@ -64,6 +64,7 @@ export default function SettingsPage() {
           <Toggle label="Bot enabled" hint="Master switch for all automated replies" checked={form.botEnabled} onChange={(v) => set('botEnabled', v)} />
           <Toggle label="Auto reply" hint="Respond automatically to incoming customer messages" checked={form.autoReplyEnabled} onChange={(v) => set('autoReplyEnabled', v)} />
           <Toggle label="AI understanding" hint="Use an LLM only for low-confidence messages. Prices, stock and orders always come from the database." checked={form.aiEnabled} onChange={(v) => set('aiEnabled', v)} />
+          <Toggle label="Gemini customer replies" hint="Let Gemini rewrite database-grounded replies in natural Bangla/Banglish. If Gemini fails or changes key facts, the deterministic reply is sent instead." checked={form.aiReplyEnabled} onChange={(v) => set('aiReplyEnabled', v)} />
           {form.ai && (
             <div className="mt-1">
               {form.ai.provider === 'none' || !form.ai.keyPresent ? (

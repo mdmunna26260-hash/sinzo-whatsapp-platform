@@ -33,6 +33,7 @@ function Wizard() {
 
   const [form, setForm] = useState({
     name: '',
+    accountId: '',
     type: 'MARKETING' as 'MARKETING' | 'TRANSACTIONAL',
     bodyText: '',
     productId: params.get('productId') ?? '',
@@ -58,6 +59,13 @@ function Wizard() {
 
   const products = useApi<{ items: { id: string; name: string; price: string; url: string; images: { url: string }[] }[] }>('/api/products?pageSize=100');
   const media = useApi<{ id: string; name: string; url: string; type: string }[]>('/api/media/library');
+  const accounts = useApi<{ accountId: string; label: string; phoneNumber: string | null; isDefault: boolean; status: string; provider: string }[]>('/api/whatsapp/accounts');
+  useEffect(() => {
+    if (!form.accountId && accounts.data?.length) {
+      const preferred = accounts.data.find((a) => a.isDefault) ?? accounts.data[0];
+      setForm((current) => ({ ...current, accountId: preferred.accountId }));
+    }
+  }, [accounts.data, form.accountId]);
 
   const audienceFilter = useMemo(() => ({
     type: form.segment,
@@ -108,7 +116,7 @@ function Wizard() {
       const campaign = await api<{ id: string }>('/api/campaigns', {
         method: 'POST',
         body: JSON.stringify({
-          name: form.name, type: form.type, bodyText: form.bodyText,
+          name: form.name, accountId: form.accountId || undefined, type: form.type, bodyText: form.bodyText,
           productId: form.productId || null, mediaAssetId: form.mediaAssetId || null, linkUrl: form.linkUrl || null,
           audienceFilter,
           audienceRules: form.audienceMode === 'smart' ? rules : null,
@@ -156,6 +164,16 @@ function Wizard() {
                 <div className="field mb-2">
                   <label className="label">Campaign name</label>
                   <input className="input" placeholder="e.g. New Baggy Drop" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                </div>
+                <div className="field mb-2">
+                  <label className="label">Send from WhatsApp account</label>
+                  <select className="select" value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })}>
+                    {(accounts.data ?? []).map((account) => <option key={account.accountId} value={account.accountId}>{account.label}{account.phoneNumber ? ` · +${account.phoneNumber}` : ''}{account.status !== 'CONNECTED' ? ` · ${account.status}` : ''}</option>)}
+                  </select>
+                  <span className="hint">The selected number will send this campaign.</span>
+                  {form.type === 'MARKETING' && accounts.data?.find((a) => a.accountId === form.accountId)?.provider !== 'CLOUD_API' && (
+                    <span className="hint" style={{ color: 'var(--amber)' }}>Bulk marketing requires the official Cloud API. QR-linked accounts cannot send marketing campaigns.</span>
+                  )}
                 </div>
                 <div className="field mb-2">
                   <label className="label">Message category</label>
